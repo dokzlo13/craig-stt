@@ -1,0 +1,80 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/
+.venv
+
+# Tooling caches
+.ruff_cache/
+.pytest_cache/
+.mypy_cache/
+.ty_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Local configuration and secrets. A recording key is a bearer credential, and a
+# populated config carries hostnames. configs/example/ holds the templates to copy.
+.env
+.env.*
+!configs/.env.example
+config.toml
+craig-stt.toml
+.craig-stt.toml
+configs/*.toml
+!configs/config-example.toml
+
+# Pinned model weights and other large downloads
+.cache/
+
+# Pipeline work directory: archives, extracted tracks, decoded PCM, datasets.
+# Hundreds of MB per session, and it contains recorded audio and transcripts.
+data/
+work/
+out/
+*.s16
+*.part
+
+# Craig exports dropped in the tree by hand
+*.zip
+raw.dat
+info.txt
+
+# Rendered transcripts
+*.md
+!README.md
+!docs/**/*.md
+
+# Log files. The README suggests --log-file run.log; logs carry participant names,
+# channel names and the instance URL.
+*.log
+*.jsonl
+run.log
+run.jsonl
+
+# Editor and OS cruft
+.idea/
+.vscode/
+.DS_Store
+*.bak
+*.orig
+*~
+
+# Scratch space
+trash/
+.trash/
+tmp/
+scratch/
+
+# Glossary files are recording-specific content, not code
+glossary*.txt
+
+# Local interpreter pin
+.python-version

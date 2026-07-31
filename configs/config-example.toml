@@ -1,0 +1,118 @@
+# craig-stt configuration.
+#
+# Copy this file to one of the auto-discovered locations — `./craig-stt.toml`,
+# `./config.toml`, `./configs/config.toml` or `~/.config/craig-stt/config.toml` — or
+# point at it with `--config`. All of those are gitignored; this template is not.
+#
+# Precedence: CLI flag > environment > .env > this file > defaults.
+# Every key below has an environment equivalent: CRAIG_STT_<SECTION>__<KEY>,
+# e.g. CRAIG_STT_STT__MODEL=large-v3, CRAIG_STT_CRAIG__FORMAT=aac.
+
+# Model weights and other large downloads are pinned here.
+cache_dir = "~/.cache/craig-stt"
+# Intermediates (archive, extracted tracks, decoded PCM) and outputs.
+work_dir = "./data"
+log_level = "info"      # debug | info | warning | error
+log_format = "console"  # console | json
+emit_speech_regions = true
+
+[craig]
+# Your Craig instance. Set this to use a bare recording ID as the source argument.
+base_url = "https://craig.example.com"
+# The recording key normally comes from the ?key= query parameter. Prefer the
+# environment (CRAIG_STT_CRAIG__KEY) over committing it here.
+# key = "..."
+
+# Export format. `craig-stt formats` explains the trade-offs. Cooking is sequential
+# per track on a self-hosted Craig, so this is the only lever on export time; flac is
+# lossless and sample-exact, aac is the cheaper option worth measuring.
+format = "flac"
+container = "zip"
+# Leave off: we normalise locally, where the gain is recorded per track.
+dynaudnorm = false
+# Track numbers to exclude before cooking (saves time on the Craig node).
+ignore_tracks = []
+
+# A self-hosted Craig usually has a private or self-signed certificate. Trusting your
+# CA keeps verification on and is the right fix; verify_tls=false (or --insecure) is
+# the blunt escape hatch and is logged as a warning on every run.
+verify_tls = true
+# ca_bundle = "/etc/ssl/certs/internal-ca.pem"
+
+timeout_s = 30.0
+# null = no timeout. A three-hour export streams for a while.
+# download_timeout_s = null
+job_poll_interval_s = 3.0
+job_timeout_s = 7200.0
+reuse_completed_job = true
+# Working on a recording that is still in progress yields a partial capture, and
+# every later run then re-cooks and re-transcribes it. Off by default.
+allow_live = false
+
+[audio]
+sample_rate = 16000
+
+# Decode-time ffmpeg filters. Baked into the cached PCM, so changing them means
+# re-running with --force. Deliberately minimal: denoising can lower ASR accuracy.
+# See `craig-stt filters` for the full list and the read-time counterpart.
+filters = ["highpass"]
+
+# Read-time transforms, fitted per track and applied on load. Never written to disk,
+# so they can be re-tuned without re-decoding, and the level Craig recorded stays
+# readable for cross-track bleed detection.
+read_transforms = ["gain"]
+
+# How the gain transform picks its level. "none" makes it a no-op.
+normalize = "percentile"   # percentile | none
+normalize_target_dbfs = -3.0
+normalize_percentile = 99.5
+normalize_max_gain_db = 30.0
+# Concurrent ffmpeg decodes. Cheap: each is a subprocess holding almost nothing.
+decode_workers = 4
+
+[vad]
+enabled = true
+threshold = 0.5
+min_speech_duration_ms = 250
+min_silence_duration_ms = 700
+# Kept under Whisper's 30 s window.
+max_speech_duration_s = 28.0
+speech_pad_ms = 200
+# Tracks with less speech than this are never sent to the GPU.
+min_track_speech_s = 1.0
+# Concurrent VAD workers. Each holds roughly three times one decoded track in RAM
+# (~2 GB for a 3 h track), so keep this well below decode_workers.
+workers = 2
+
+[stt]
+engine = "faster-whisper"
+model = "large-v3"
+device = "auto"          # auto | cuda | cpu
+device_index = 0
+# int8 variants are broken on Blackwell (sm_120).
+compute_type = "float16"
+language = "en"  # set to the spoken language; null auto-detects
+task = "transcribe"
+beam_size = 5
+batch_size = 16
+condition_on_previous_text = false
+word_timestamps = true
+log_prob_threshold = -1.0
+no_speech_threshold = 0.6
+compression_ratio_threshold = 2.4
+# Concurrent tracks. Batching already saturates one GPU — raise only if measured.
+workers = 1
+local_files_only = false
+
+# Bias recognition towards names the model will not guess: people, places, jargon.
+# Roughly a 224-token budget, so keep it to the terms that actually matter.
+# initial_prompt = "Zephyrine, Quolladine, brackenwold, thaumaturgy"
+# initial_prompt_file = "./glossary.txt"
+# hotwords = ""
+
+[merge]
+overlap_min_s = 0.12
+detect_bleed = true
+bleed_delta_db = 9.0
+# Opt-in: flagged segments are annotated, not removed, unless you ask.
+drop_bleed = false
