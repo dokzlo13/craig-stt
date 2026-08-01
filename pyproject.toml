@@ -16,6 +16,10 @@ requires-python = ">=3.13"
 license = "MIT"
 license-files = ["LICENSE"]
 dependencies = [
+    # The dataset schema and reader live in packages/craig-stt-dataset so consumers
+    # can read a transcript without installing the transcription stack. craig_stt
+    # imports the models from there, so producer and consumer cannot drift.
+    "craig-stt-dataset",
     "faster-whisper>=1.2.1",
     "httpx>=0.28.1",
     "numpy>=2.2",
@@ -53,6 +57,12 @@ dev = [
 requires = ["uv_build>=0.9,<0.10"]
 build-backend = "uv_build"
 
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+craig-stt-dataset = { workspace = true }
+
 [tool.uv.build-backend]
 module-name = "craig_stt"
 module-root = "src"
@@ -73,14 +83,16 @@ python-version = "3.14"
 root = ["./src", "."]
 
 [tool.ty.src]
-include = ["src", "tests", "scripts"]
+include = ["src", "tests", "scripts", "packages"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
-addopts = "-q --cov=craig_stt --cov-report=term-missing --cov-fail-under=50"
+# The SDK package keeps its own suite; without it on testpaths those tests would
+# silently never run while the gate stayed green.
+testpaths = ["tests", "packages/craig-stt-dataset/tests"]
+addopts = "-q --cov=craig_stt --cov=craig_stt_dataset --cov-report=term-missing --cov-fail-under=50"
 
 [tool.coverage.run]
-source = ["src/craig_stt"]
+source = ["src/craig_stt", "packages/craig-stt-dataset/src/craig_stt_dataset"]
 branch = true
 
 [tool.coverage.report]

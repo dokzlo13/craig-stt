@@ -1,0 +1,42 @@
+{
+  "dataset": "craig-stt/transcript-dataset",
+  "schema_version": 1,
+  "produced_by": {
+    "tool": "craig-stt",
+    "version": "0.0.0"
+  },
+  "created_at": "2020-01-02T04:00:30Z",
+  "recording_id": "EXAMPLEREC01",
+  "status": "complete",
+  "files": [
+    {
+      "role": "meta",
+      "path": "meta.json",
+      "media_type": "application/json",
+      "sha256": "2c27848a72dfbd157f55c6b02b51b463eb4de4c89c6deda851aee7c5cdc8acc4",
+      "bytes": 2745,
+      "prunable": false,
+      "pruned": false
+    },
+    {
+      "role": "segments",
+      "path": "segments.jsonl",
+      "media_type": "application/x-ndjson",
+      "sha256": "69b4b13c7224e9685da8c8e807166de830bed2eb9e2b72fe33897f228686f4e5",
+      "bytes": 1171,
+      "records": 4,
+      "prunable": false,
+      "pruned": false
+    },
+    {
+      "role": "speech",
+      "path": "speech.jsonl",
+      "media_type": "application/x-ndjson",
+      "sha256": "b6a4f28014e1d0f790fb4f831e7737bfd116e1a834377899c5acc499bb4ac3f4",
+      "bytes": 105,
+      "records": 3,
+      "prunable": false,
+      "pruned": false
+    }
+  ]
+}

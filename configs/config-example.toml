@@ -105,10 +105,14 @@ workers = 1
 local_files_only = false
 
 # Bias recognition towards names the model will not guess: people, places, jargon.
-# Roughly a 224-token budget, so keep it to the terms that actually matter.
+# Both apply to every batch window (see the README), and each has roughly a 224-token
+# budget shared with the decoder's output — keep the combined text to ~150-200 tokens.
+# They truncate in opposite directions: hotwords keeps its first tokens, initial_prompt
+# its last, so put what matters most at the start of one and the end of the other.
 # initial_prompt = "Zephyrine, Quolladine, brackenwold, thaumaturgy"
 # initial_prompt_file = "./glossary.txt"
-# hotwords = ""
+# hotwords = "Zephyrine Quolladine brackenwold"
+# hotwords_file = "./hotwords.txt"
 
 [merge]
 overlap_min_s = 0.12

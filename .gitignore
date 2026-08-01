@@ -51,6 +51,9 @@ info.txt
 *.md
 !README.md
 !docs/**/*.md
+# The SDK's changelog states reader impact per release — the one place a consumer
+# looks before upgrading a pin. It is documentation, not a rendered transcript.
+!packages/craig-stt-dataset/CHANGELOG.md
 
 # Log files. The README suggests --log-file run.log; logs carry participant names,
 # channel names and the instance URL.
@@ -58,6 +61,10 @@ info.txt
 *.jsonl
 run.log
 run.jsonl
+# Golden dataset fixtures are the opposite case: tiny, entirely invented, and the
+# only thing standing between a MODEL bump and an unreadable archive. They must be
+# committed. (A negation works here because no parent directory is excluded.)
+!packages/craig-stt-dataset/tests/fixtures/**/*.jsonl
 
 # Editor and OS cruft
 .idea/

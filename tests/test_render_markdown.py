@@ -1,34 +1,41 @@
 """The Markdown renderer script.
 
-It is the reference consumer of the dataset, so it doubles as a check that the output
-contract is actually usable. Loaded by path because ``scripts/`` is not a package.
+It is the reference consumer of the dataset, so it doubles as a check that reading
+one through ``craig_stt_dataset`` is actually pleasant. Loaded by path because
+``scripts/`` is not a package.
+
+Turn-merging rules are *not* tested here any more — the script no longer implements
+them. They belong to ``packages/craig-stt-dataset/tests/test_turns.py``, which is
+the point of having one implementation.
 """
 
 from __future__ import annotations
 
-import importlib.util
-import sys
 from pathlib import Path
 
 import pytest
+from craig_stt_dataset import open_dataset
+
+from tests.conftest import PROVENANCE
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "render_markdown.py"
 
-
-@pytest.fixture(scope="module")
-def renderer():
-    spec = importlib.util.spec_from_file_location("render_markdown", SCRIPT)
-    assert spec is not None and spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    # Registered before exec: the module's dataclasses use string annotations, and
-    # dataclasses resolves them through sys.modules[cls.__module__].
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+RENDER_DEFAULTS = {
+    "merge_gap": 1.5,
+    "show_overlap": False,
+    "show_bleed": True,
+    "skip_bleed": False,
+    "show_notes": True,
+    "show_stats": True,
+}
 
 
 def segment(i: int, t0: float, t1: float, track: int, text: str, **extra) -> dict:
     return {"i": i, "t0": t0, "t1": t1, "track": track, "text": text, "username": extra.pop("username", None), **extra}
+
+
+def render(renderer, root: Path, **overrides) -> str:
+    return renderer.render(open_dataset(root), **{**RENDER_DEFAULTS, **overrides})
 
 
 # ---------------------------------------------------------------------- helpers
@@ -50,76 +57,20 @@ def test_durations_are_compact(renderer, seconds, expected):
     assert renderer.short_duration(seconds) == expected
 
 
-# ------------------------------------------------------------------ turn merging
+def test_speaker_names_prefer_track_stats(renderer, dataset):
+    root = dataset([segment(0, 0.0, 1.0, 1, "hi", username="someone-else")])
+    ds = open_dataset(root)
+
+    names = renderer.speaker_names(ds, list(ds.turns()))
+
+    assert names[1] == "alice", "meta.tracks is authoritative for who a track belongs to"
 
 
-def test_consecutive_same_speaker_segments_merge(renderer):
-    segments = [
-        segment(0, 0.0, 1.0, 1, "first part", username="alice"),
-        segment(1, 1.5, 2.5, 1, "second part", username="alice"),
-    ]
+def test_an_unnamed_track_is_never_given_a_name(renderer, dataset):
+    meta = {"recording": {"id": "x"}, "provenance": dict(PROVENANCE)}
+    root = dataset([segment(0, 0.0, 1.0, 7, "hi")], meta=meta)
 
-    turns = renderer.build_turns(segments, {1: "alice"}, merge_gap=1.5)
-
-    assert len(turns) == 1
-    assert turns[0].text == "first part second part"
-    assert turns[0].t1 == 2.5
-
-
-def test_a_large_gap_breaks_a_turn(renderer):
-    segments = [
-        segment(0, 0.0, 1.0, 1, "before", username="alice"),
-        segment(1, 30.0, 31.0, 1, "after", username="alice"),
-    ]
-
-    turns = renderer.build_turns(segments, {1: "alice"}, merge_gap=1.5)
-
-    assert [t.text for t in turns] == ["before", "after"]
-
-
-def test_a_different_speaker_breaks_a_turn(renderer):
-    segments = [
-        segment(0, 0.0, 1.0, 1, "alice speaks", username="alice"),
-        segment(1, 1.1, 2.0, 2, "bob speaks", username="bob"),
-    ]
-
-    turns = renderer.build_turns(segments, {1: "alice", 2: "bob"}, merge_gap=1.5)
-
-    assert [t.speaker for t in turns] == ["alice", "bob"]
-
-
-def test_merge_gap_zero_keeps_every_segment(renderer):
-    segments = [segment(0, 0.0, 1.0, 1, "a"), segment(1, 1.1, 2.0, 1, "b")]
-
-    assert len(renderer.build_turns(segments, {1: "alice"}, merge_gap=0)) == 2
-
-
-def test_bleed_segments_do_not_merge_into_clean_ones(renderer):
-    """Merging them would hide which text is suspect."""
-    segments = [
-        segment(0, 0.0, 1.0, 1, "clean"),
-        segment(1, 1.1, 2.0, 1, "suspect", bleed={"suspect": True}),
-    ]
-
-    turns = renderer.build_turns(segments, {1: "alice"}, merge_gap=1.5)
-
-    assert len(turns) == 2
-    assert turns[1].bleed is True
-
-
-def test_segments_are_ordered_by_time_regardless_of_input_order(renderer):
-    segments = [segment(1, 10.0, 11.0, 1, "later"), segment(0, 0.0, 1.0, 2, "earlier")]
-
-    turns = renderer.build_turns(segments, {1: "alice", 2: "bob"}, merge_gap=1.5)
-
-    assert [t.text for t in turns] == ["earlier", "later"]
-
-
-def test_unknown_track_falls_back_to_a_track_label(renderer):
-    """Never invent a nickname."""
-    turns = renderer.build_turns([segment(0, 0.0, 1.0, 7, "hi")], {}, merge_gap=1.5)
-
-    assert turns[0].speaker == "track 7"
+    assert "track 7" in render(renderer, root)
 
 
 # ---------------------------------------------------------------------- rendering
@@ -130,18 +81,8 @@ def test_renders_speakers_notes_and_header(renderer, dataset):
         [segment(0, 5.0, 6.0, 1, "hello there", username="alice")],
         notes=[{"t": 4.0, "text": "scene one"}],
     )
-    meta, segments = renderer.load_dataset(root)
 
-    document = renderer.render(
-        meta,
-        segments,
-        merge_gap=1.5,
-        show_overlap=False,
-        show_bleed=True,
-        skip_bleed=False,
-        show_notes=True,
-        show_stats=True,
-    )
+    document = render(renderer, root)
 
     assert "# Example Guild — example-voice" in document
     assert "**[00:00:05] alice**" in document
@@ -155,32 +96,17 @@ def test_notes_are_placed_in_time_order(renderer, dataset):
         [segment(0, 10.0, 11.0, 1, "spoken", username="alice")],
         notes=[{"t": 5.0, "text": "before"}, {"t": 50.0, "text": "after"}],
     )
-    meta, segments = renderer.load_dataset(root)
 
-    document = renderer.render(
-        meta,
-        segments,
-        merge_gap=1.5,
-        show_overlap=False,
-        show_bleed=True,
-        skip_bleed=False,
-        show_notes=True,
-        show_stats=False,
-    )
+    document = render(renderer, root, show_stats=False)
 
     assert document.index("before") < document.index("spoken") < document.index("after")
 
 
 def test_overlap_is_opt_in(renderer, dataset):
     root = dataset([segment(0, 0.0, 1.0, 1, "hi", username="alice", overlap=[2])])
-    meta, segments = renderer.load_dataset(root)
 
-    common = {"merge_gap": 1.5, "show_bleed": True, "skip_bleed": False, "show_notes": True, "show_stats": False}
-    without = renderer.render(meta, segments, show_overlap=False, **common)
-    with_overlap = renderer.render(meta, segments, show_overlap=True, **common)
-
-    assert "with bob" not in without
-    assert "with bob" in with_overlap
+    assert "with bob" not in render(renderer, root, show_stats=False)
+    assert "with bob" in render(renderer, root, show_stats=False, show_overlap=True)
 
 
 def test_bleed_can_be_marked_or_skipped(renderer, dataset):
@@ -190,11 +116,9 @@ def test_bleed_can_be_marked_or_skipped(renderer, dataset):
             segment(1, 5.0, 6.0, 2, "echo", username="bob", bleed={"suspect": True}),
         ]
     )
-    meta, segments = renderer.load_dataset(root)
 
-    common = {"merge_gap": 1.5, "show_overlap": False, "show_notes": True, "show_stats": False}
-    marked = renderer.render(meta, segments, show_bleed=True, skip_bleed=False, **common)
-    skipped = renderer.render(meta, segments, show_bleed=True, skip_bleed=True, **common)
+    marked = render(renderer, root, show_stats=False)
+    skipped = render(renderer, root, show_stats=False, skip_bleed=True)
 
     assert "possible bleed" in marked
     assert "echo" in marked
@@ -202,54 +126,58 @@ def test_bleed_can_be_marked_or_skipped(renderer, dataset):
     assert "real" in skipped
 
 
+def test_merge_gap_reaches_the_reader(renderer, dataset):
+    """The script no longer merges; it must still pass the knob through."""
+    root = dataset(
+        [
+            segment(0, 0.0, 1.0, 1, "first", username="alice"),
+            segment(1, 1.2, 2.0, 1, "second", username="alice"),
+        ]
+    )
+
+    assert "first second" in render(renderer, root, show_stats=False)
+    assert "first second" not in render(renderer, root, show_stats=False, merge_gap=0)
+
+
 def test_no_stats_omits_the_header(renderer, dataset):
     root = dataset([segment(0, 0.0, 1.0, 1, "hi", username="alice")])
-    meta, segments = renderer.load_dataset(root)
 
-    document = renderer.render(
-        meta,
-        segments,
-        merge_gap=1.5,
-        show_overlap=False,
-        show_bleed=True,
-        skip_bleed=False,
-        show_notes=True,
-        show_stats=False,
-    )
+    document = render(renderer, root, show_stats=False)
 
     assert document.startswith("## Transcript")
     assert "| Track |" not in document
 
 
-def test_renders_without_any_metadata(renderer, tmp_path):
-    """A segments.jsonl on its own must still render."""
-    path = tmp_path / "segments.jsonl"
-    path.write_text('{"i":0,"t0":0.0,"t1":1.0,"track":1,"text":"hi","username":"alice"}\n', encoding="utf-8")
+def test_a_partial_capture_is_called_out(renderer, dataset):
+    """A live capture is truncated by definition; a reader must not assume otherwise."""
+    meta = {
+        "recording": {"id": "x", "live_at_capture": True},
+        "counts": {"tracks": 1, "tracks_transcribed": 1, "segments": 1},
+        "provenance": dict(PROVENANCE),
+    }
+    root = dataset([segment(0, 0.0, 1.0, 1, "hi", username="alice")], meta=meta)
 
-    meta, segments = renderer.load_dataset(path)
-    document = renderer.render(
-        meta,
-        segments,
-        merge_gap=1.5,
-        show_overlap=False,
-        show_bleed=True,
-        skip_bleed=False,
-        show_notes=True,
-        show_stats=True,
-    )
-
-    assert "**[00:00:00] alice**" in document
-    assert "hi" in document
+    assert "partial" in render(renderer, root)
 
 
-def test_missing_dataset_exits_with_a_message(renderer, tmp_path):
-    with pytest.raises(SystemExit, match=r"no segments\.jsonl"):
-        renderer.load_dataset(tmp_path / "absent")
+# ------------------------------------------------------------------------ errors
 
 
-def test_main_writes_a_file(renderer, dataset, tmp_path):
+def test_a_dataset_without_a_manifest_names_the_backfill(renderer, dataset):
+    root = dataset([segment(0, 0.0, 1.0, 1, "hi", username="alice")], manifest=False)
+
+    with pytest.raises(SystemExit, match="craig-stt manifest"):
+        renderer.main([str(root)])
+
+
+def test_a_missing_dataset_exits_with_a_message(renderer, tmp_path):
+    with pytest.raises(SystemExit, match="no such dataset directory"):
+        renderer.main([str(tmp_path / "absent")])
+
+
+def test_writes_to_a_file_when_asked(renderer, dataset, tmp_path):
     root = dataset([segment(0, 0.0, 1.0, 1, "hi", username="alice")])
-    out = tmp_path / "out" / "session.md"
+    out = tmp_path / "rendered" / "session.md"
 
     assert renderer.main([str(root), "-o", str(out)]) == 0
     assert "hi" in out.read_text(encoding="utf-8")

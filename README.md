@@ -75,6 +75,7 @@ craig-stt transcribe <source> --dry-run
 
 # Bias recognition towards names the model will not guess
 craig-stt transcribe <source> --initial-prompt-file ./glossary.txt
+craig-stt transcribe <source> --hotwords-file ./hotwords.txt
 
 craig-stt formats   # Craig export formats and what each costs the recording node
 craig-stt filters   # decode-time filters and read-time transforms
@@ -117,6 +118,7 @@ bar so the two cannot interleave.
 
 ```
 <work_dir>/<recording_id>/
+├── dataset.json             manifest: schema version, file roles, digests
 ├── source/                  downloaded archive, extracted tracks, acquisition record
 ├── pcm/                     decoded 16 kHz mono PCM (~115 MB per track-hour)
 ├── stt/                     per-track transcription cache
@@ -135,11 +137,63 @@ bar so the two cannot interleave.
  "words":[{"t0":4512.34,"t1":4512.61,"w":" and","p":0.98}]}
 ```
 
-Null fields are omitted: a missing key means null, never "unknown". The schema is
-versioned as `schema_version` in `meta.json`.
+Null fields are omitted: a missing key means null, never "unknown".
 
 Text is **verbatim ASR output**. Punctuation repair, disfluency removal, speaker→person
 mapping and topic segmentation are all deliberately out of scope.
+
+### The dataset contract
+
+Datasets are archival — a recording cannot be re-made — so the format is versioned
+and comes with a reader rather than leaving every consumer to parse JSONL and hope.
+
+`dataset.json` describes the dataset: schema version, what each file is, its digest,
+and whether it can be regenerated. Two things fall out of that. A consumer keys its
+caches on the **segments digest**, so "has this transcript changed?" is one small
+read rather than a re-hash of everything. And a cleanup tool knows which files are
+disposable without knowing anything about craig-stt's layout.
+
+The manifest is removed before any file it describes is rewritten and written last,
+once they are all final. A failed run therefore leaves *no* manifest rather than one
+that describes the previous run's contents — absence is a signal a consumer can act
+on; a stale manifest is a lie it cannot detect.
+
+Read a dataset through [`craig-stt-dataset`](packages/craig-stt-dataset), a
+pydantic-only package with no dependency on the transcription stack:
+
+```python
+from craig_stt_dataset import open_dataset
+
+ds = open_dataset("data/<recording_id>")
+for turn in ds.turns(merge_gap_s=1.5):
+    print(turn.id, turn.username, turn.text)
+```
+
+```toml
+# pin it by tag; it releases independently of craig-stt itself
+"craig-stt-dataset @ git+https://github.com/dokzlo13/craig-stt@dataset-v1.0.0#subdirectory=packages/craig-stt-dataset"
+```
+
+**The version is a plain integer** and increments only on a *breaking* change — a
+rename, a removal, a retype. Adding an optional field does not bump it, because
+readers are tolerant: they ignore what they do not know. A bump **cannot ship
+without a migration and a golden fixture**, and migrations run in memory at read
+time — a dataset on disk is never rewritten.
+
+The promise: **any dataset written by craig-stt version X is readable by
+`craig-stt-dataset` ≥ X, indefinitely.** Consumers are expected to be tolerant
+readers — ignore unknown fields, never fail on a field they do not use.
+
+Two commands support this:
+
+```bash
+craig-stt manifest <dataset-dir>   # backfill a manifest for a pre-manifest dataset
+craig-stt prune <dataset-dir>      # drop regenerable files, re-describe what is left
+```
+
+`prune` reclaims the decoded PCM and extracted tracks — about 1.7 GB of a 2.5 h
+six-track session — and leaves the archive and the transcription cache alone. The
+archive is never prunable: nothing regenerates the recording.
 
 ### Overlap and bleed
 
@@ -154,18 +208,23 @@ guess would silently delete real dialogue. `--drop-bleed` opts into removal.
 ## Rendering a transcript
 
 `scripts/render_markdown.py` turns a dataset into one plain Markdown document for
-reading. It is separate from the pipeline on purpose, stdlib-only, and runs without the
-virtualenv:
+reading. It is separate from the pipeline on purpose, and it reads through
+`craig-stt-dataset` rather than parsing files itself — so it doubles as the reference
+for how a consumer should be written:
 
 ```bash
-python3 scripts/render_markdown.py <work_dir>/<recording_id> -o transcript.md
-python3 scripts/render_markdown.py <work_dir>/<recording_id> --overlap --merge-gap 2.5
+uv run python scripts/render_markdown.py <work_dir>/<recording_id> -o transcript.md
+uv run python scripts/render_markdown.py <work_dir>/<recording_id> --overlap --merge-gap 2.5
 ```
 
 It keeps the original participant nicknames, interleaves any in-session notes at their
 timestamps, and merges consecutive same-speaker segments into turns (`--merge-gap`,
 default 1.5 s) so a long recording stays readable. Other flags: `--overlap`,
 `--no-bleed`, `--skip-bleed`, `--no-notes`, `--no-stats`.
+
+The merging is the package's, not the script's, so these turns are the same turns any
+other consumer sees. A dataset with no `dataset.json` is refused with a pointer to
+`craig-stt manifest` rather than being parsed on a guess.
 
 ## Configuration
 
@@ -289,6 +348,26 @@ exists for statistics, skipping silent tracks, and bleed detection.
 filtering measurably lowers accuracy on conversational speech. The default decode chain
 is a single high-pass; everything else is opt-in and worth A/B testing against a
 hand-corrected excerpt first.
+
+**A glossary biases the whole recording here, not just the first 30 seconds.** The
+common advice — that `initial_prompt` only affects the first window — is true of
+faster-whisper's *sequential* path with `condition_on_previous_text=False`, which is
+this project's default. Transcription runs through `BatchedInferencePipeline`, whose
+`generate_segment_batched` rebuilds the prompt for **every** batch window from both
+`initial_prompt` and `hotwords`. So both apply throughout.
+
+Two practical consequences:
+
+- Each is truncated to `max_length // 2 - 1` ≈ 223 tokens, and they share the
+  448-token decoder context *with the output*. Keep the combined text near 150–200
+  tokens (~400–500 Cyrillic characters); a warning fires past 400 characters.
+- The truncation runs in **opposite directions**. `hotwords` keeps its *first* 223
+  tokens; `initial_prompt`, which arrives as previous-context, keeps its *last* 223.
+  If a list might overflow, put the terms that matter most at the start of
+  `--hotwords-file` and at the end of `--initial-prompt-file`.
+
+Both are part of the transcription cache fingerprint by content, not by path — a
+regenerated glossary file invalidates the cache even if its name never changes.
 
 **Quiet participants are the practical audio problem.** A track sitting 30 dB down still
 contains speech but under-triggers VAD, and exports commonly contain a mix of loud and

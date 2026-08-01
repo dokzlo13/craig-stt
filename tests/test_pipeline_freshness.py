@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from craig_stt_dataset.manifest import manifest_path, read_manifest, sha256_file
+from craig_stt_dataset.models import Provenance, RecordingMeta, Segment, TranscriptMeta
 
 from craig_stt.archive import extract_archive
 from craig_stt.audio.ffmpeg import decode_to_pcm
@@ -103,6 +105,82 @@ def test_re_extraction_removes_tracks_the_new_export_lacks(make_archive, tmp_pat
     extract_archive(make_archive("second.zip", speakers=two, track_bytes=999), dest)
 
     assert sorted(p.name for p in dest.glob("*.flac")) == ["1-a.flac", "2-b.flac"]
+
+
+# ---------------------------------------------------------- manifest freshness
+
+
+@pytest.fixture
+def write_outputs(tmp_path):
+    """Call the pipeline's write phase against a throwaway dataset directory."""
+    from craig_stt.archive import InfoTxt
+    from craig_stt.config import Settings
+    from craig_stt.paths import WorkLayout
+    from craig_stt.pipeline import Acquired, Pipeline
+
+    def run(segments, *, recording_id="EXAMPLEREC01"):
+        layout = WorkLayout(tmp_path, recording_id)
+        layout.ensure()
+        settings = Settings(work_dir=tmp_path, emit_speech_regions=False)
+        acquired = Acquired(recording_id=recording_id, directory=layout.extracted, info=InfoTxt())
+        meta = TranscriptMeta(
+            recording=RecordingMeta(id=recording_id),
+            provenance=Provenance(
+                craig_stt_version="0.0.0",
+                python_version="3.13.0",
+                sample_rate=16000,
+                engine="faster-whisper",
+                model="test-model",
+                device="cpu",
+                compute_type="float16",
+            ),
+        )
+        Pipeline(settings)._write_outputs(layout, acquired, meta, segments, [])
+        return layout
+
+    return run
+
+
+def segment(i: int, text: str) -> Segment:
+    return Segment(i=i, t0=float(i), t1=float(i) + 1.0, track=1, text=text)
+
+
+def test_a_completed_write_leaves_a_manifest_matching_the_segments(write_outputs):
+    layout = write_outputs([segment(0, "hello")])
+
+    manifest = read_manifest(layout.output)
+
+    assert manifest.segments_digest == sha256_file(layout.segments_file)
+
+
+def test_no_manifest_survives_the_moment_segments_are_rewritten(write_outputs, monkeypatch):
+    """The silent-staleness case: new segments must never coexist with an old digest.
+
+    A re-run overwrites segments.jsonl. If the manifest were removed any later than
+    that, a crash in the window between would leave a manifest advertising the
+    *previous* digest, and a consumer keying on it would conclude nothing had changed
+    — the bug class the acquisition marker exists to prevent, one layer up.
+
+    The failure is injected at the exact instant segments hit disk, because that is
+    where the window opens. Asserting only on the end state after a later failure
+    passes even when the ordering is wrong.
+    """
+    import craig_stt.pipeline as pipeline_module
+
+    layout = write_outputs([segment(0, "first run")])
+    stale_digest = read_manifest(layout.output).segments_digest
+    real_write_segments = pipeline_module.write_segments
+
+    def write_then_crash(path, segments):
+        real_write_segments(path, segments)
+        raise RuntimeError("simulated crash the instant segments were rewritten")
+
+    monkeypatch.setattr(pipeline_module, "write_segments", write_then_crash)
+    with pytest.raises(RuntimeError):
+        write_outputs([segment(0, "second run, different text")])
+
+    assert sha256_file(layout.segments_file) != stale_digest, "segments were rewritten, as a re-run does"
+    assert not manifest_path(layout.output).exists(), "a stale manifest would silently claim nothing changed"
 
 
 # --------------------------------------------------- whole-track clip coverage

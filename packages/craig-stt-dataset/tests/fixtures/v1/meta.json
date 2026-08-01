@@ -1,0 +1,118 @@
+{
+  "schema_version": 1,
+  "recording": {
+    "id": "EXAMPLEREC01",
+    "base_url": "https://craig.example.com",
+    "guild": "Example Guild",
+    "guild_id": "100000000000000001",
+    "channel": "example-voice",
+    "channel_id": "100000000000000002",
+    "requester": "requester",
+    "requester_id": "100000000000000003",
+    "start_time": "2020-01-02T03:04:05Z",
+    "duration_s": 12.0,
+    "live_at_capture": false,
+    "notes": [
+      {
+        "t": 2.0,
+        "text": "scene one"
+      }
+    ]
+  },
+  "tracks": [
+    {
+      "track": 1,
+      "filename": "1-alice.flac",
+      "user_id": "200000000000000001",
+      "username": "alice",
+      "source_duration_s": 12.0,
+      "pcm_duration_s": 12.0,
+      "gain_db": 3.0,
+      "measured_dbfs": -21.0,
+      "speech_s": 4.0,
+      "speech_ratio": 0.33,
+      "speech_regions": 2,
+      "segments": 3,
+      "words": 6,
+      "skipped": false
+    },
+    {
+      "track": 2,
+      "filename": "2-bob.flac",
+      "user_id": "200000000000000002",
+      "username": "bob",
+      "source_duration_s": 12.0,
+      "pcm_duration_s": 12.0,
+      "gain_db": 0.0,
+      "measured_dbfs": -14.0,
+      "speech_s": 2.0,
+      "speech_ratio": 0.17,
+      "speech_regions": 1,
+      "segments": 1,
+      "words": 2,
+      "skipped": false
+    },
+    {
+      "track": 3,
+      "filename": "3-carol.flac",
+      "user_id": "200000000000000003",
+      "username": "carol",
+      "source_duration_s": 12.0,
+      "pcm_duration_s": 12.0,
+      "speech_s": 0.0,
+      "speech_ratio": 0.0,
+      "speech_regions": 0,
+      "segments": 0,
+      "words": 0,
+      "skipped": true,
+      "skip_reason": "no speech detected"
+    }
+  ],
+  "counts": {
+    "tracks": 3,
+    "tracks_transcribed": 2,
+    "segments": 4,
+    "words": 8,
+    "speech_s": 6.0,
+    "audio_s": 36.0,
+    "overlapping_segments": 1,
+    "bleed_suspect_segments": 1
+  },
+  "provenance": {
+    "craig_stt_version": "0.0.0",
+    "python_version": "3.13.0",
+    "craig_format": "flac",
+    "craig_container": "zip",
+    "sample_rate": 16000,
+    "decode_filters": [
+      "highpass"
+    ],
+    "decode_filter_expression": "highpass=f=80",
+    "read_transforms": [
+      "gain"
+    ],
+    "normalize": "percentile",
+    "vad": {
+      "enabled": true,
+      "threshold": 0.5
+    },
+    "engine": "faster-whisper",
+    "model": "test-model",
+    "device": "cpu",
+    "device_index": 0,
+    "compute_type": "float16",
+    "language": "xx",
+    "task": "transcribe",
+    "beam_size": 5,
+    "batch_size": 8,
+    "temperature": [
+      0.0
+    ],
+    "condition_on_previous_text": false,
+    "word_timestamps": true,
+    "stt_workers": 1,
+    "started_at": "2020-01-02T04:00:00Z",
+    "finished_at": "2020-01-02T04:00:30Z",
+    "wall_s": 30.0
+  }
+}

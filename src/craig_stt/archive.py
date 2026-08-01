@@ -14,11 +14,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from craig_stt_dataset.models import Note
 from pydantic import BaseModel, Field
 
 from .errors import ArchiveError
 from .logging import get_logger
-from .models import Note
 
 log = get_logger(__name__)
 

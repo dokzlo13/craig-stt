@@ -1,0 +1,25 @@
+[project]
+name = "craig-stt-dataset"
+version = "1.0.0"
+description = "Reader and schema contract for craig-stt transcript datasets"
+authors = [{ name = "dokzlo13" }]
+keywords = ["craig", "transcription", "dataset", "schema"]
+readme = "README.md"
+requires-python = ">=3.13"
+license = "MIT"
+# Deliberately pydantic-only. A consumer of a dataset must not have to install
+# faster-whisper, numpy, CTranslate2 or CUDA to read a transcript.
+dependencies = [
+    "pydantic>=2.12",
+]
+
+[project.urls]
+Homepage = "https://github.com/dokzlo13/craig-stt"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.10"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "craig_stt_dataset"
+module-root = "src"

@@ -190,6 +190,59 @@ def test_inline_prompt_is_used_when_no_file_is_given():
     assert SttSettings(initial_prompt="hello").resolved_initial_prompt() == "hello"
 
 
+def test_hotwords_can_come_from_a_file(tmp_path):
+    """A campaign glossary is regenerated per session, so a path is the usable form."""
+    words = tmp_path / "hotwords.txt"
+    words.write_text("  Zephyrine Quolladine  \n")
+
+    assert SttSettings(hotwords_file=words).resolved_hotwords() == "Zephyrine Quolladine"
+
+
+def test_a_missing_hotwords_file_is_reported():
+    """Silently ignoring it would look exactly like biasing that did not help."""
+    with pytest.raises(ConfigError, match="hotwords_file"):
+        SttSettings(hotwords_file=Path("/nonexistent/hotwords.txt")).resolved_hotwords()
+
+
+def test_an_empty_hotwords_file_reads_as_none(tmp_path):
+    words = tmp_path / "hotwords.txt"
+    words.write_text("\n\n")
+
+    assert SttSettings(hotwords_file=words).resolved_hotwords() is None
+
+
+def test_inline_hotwords_are_used_when_no_file_is_given():
+    assert SttSettings(hotwords="rage sneak-attack").resolved_hotwords() == "rage sneak-attack"
+
+
+def test_a_glossary_is_read_once_per_settings_object(tmp_path):
+    """A file edited mid-run must not change what later tracks are fingerprinted with.
+
+    The engine snapshots the text at construction; the cache fingerprint asks per
+    track. If the two disagreed, a later run with the new text would hit the cache on
+    a transcript produced from the old one.
+    """
+    words = tmp_path / "hotwords.txt"
+    words.write_text("first terms\n")
+    settings = SttSettings(hotwords_file=words)
+    before = settings.resolved_hotwords()
+
+    words.write_text("edited halfway through the run\n")
+
+    assert settings.resolved_hotwords() == before == "first terms"
+    assert SttSettings(hotwords_file=words).resolved_hotwords() == "edited halfway through the run"
+
+
+def test_an_unknown_stt_setting_is_rejected():
+    """A typo'd nested env var must fail loudly, not vanish.
+
+    Routed through ``load_settings`` because that is the real path: a stray
+    ``CRAIG_STT_STT__HOTWRODS`` arrives as a nested dict, never as a keyword.
+    """
+    with pytest.raises(Exception, match="hotwrods"):
+        load_settings(None, {"stt": {"hotwrods": "typo"}})
+
+
 # ------------------------------------------------------------------------ defaults
 
 

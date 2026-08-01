@@ -15,7 +15,7 @@ import tomllib
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict, TomlConfigSettingsSource
 
 from .errors import ConfigError
@@ -136,7 +136,27 @@ class VadSettings(BaseModel):
         }
 
 
+def _read_glossary(path: Path | None, inline: str | None, setting: str) -> str | None:
+    """A file wins over inline text; an empty file is the same as none.
+
+    Missing files raise rather than falling back silently: a glossary that quietly
+    did not apply looks exactly like one that did not help, and you would blame the
+    biasing instead of the path.
+    """
+    if path is None:
+        return inline
+    if not path.is_file():
+        raise ConfigError(f"{setting} does not exist: {path}")
+    return path.read_text(encoding="utf-8").strip() or None
+
+
 class SttSettings(BaseModel):
+    # Strict on purpose. A misspelt nested variable — CRAIG_STT_STT__HOTWORDS_FILE
+    # against a build that predates it, say — would otherwise be dropped in silence,
+    # and an unbiased transcription looks exactly like a biased one that did not
+    # help. The root Settings stays permissive: it shares a .env with unrelated keys.
+    model_config = ConfigDict(extra="forbid")
+
     engine: Literal["faster-whisper"] = "faster-whisper"
     model: str = Field(default="large-v3", description="Whisper size or a CTranslate2 model directory")
     device: Literal["auto", "cuda", "cpu"] = "auto"
@@ -160,25 +180,43 @@ class SttSettings(BaseModel):
         default=None, description="Glossary text biasing recognition (~224 token budget)"
     )
     initial_prompt_file: Path | None = None
-    hotwords: str | None = None
+    hotwords: str | None = Field(
+        default=None, description="Terms biased in every batch window (~224 token budget, truncated from the front)"
+    )
+    hotwords_file: Path | None = None
     workers: int = Field(
         default=1, description="Concurrent tracks. Batching already saturates one GPU; raise only if measured"
     )
     local_files_only: bool = Field(default=False, description="Never reach the network; requires a warm cache")
 
-    @field_validator("initial_prompt_file", mode="after")
+    @field_validator("initial_prompt_file", "hotwords_file", mode="after")
     @classmethod
     def _resolve_prompt_file(cls, v: Path | None) -> Path | None:
         return v.expanduser() if v is not None else None
 
+    #: Each glossary is read from disk once per settings object. Two callers ask for
+    #: them — the engine, once, at construction; and the transcription-cache
+    #: fingerprint, once per track. Re-reading meant a file edited during a long run
+    #: fingerprinted later tracks with text they had not been transcribed with, so a
+    #: subsequent run hit the cache on a transcript produced from different terms.
+    _resolved: dict[str, str | None] = PrivateAttr(default_factory=dict)
+
     def resolved_initial_prompt(self) -> str | None:
-        if self.initial_prompt_file is not None:
-            path = self.initial_prompt_file
-            if not path.is_file():
-                raise ConfigError(f"stt.initial_prompt_file does not exist: {path}")
-            text = path.read_text(encoding="utf-8").strip()
-            return text or None
-        return self.initial_prompt
+        if "initial_prompt" not in self._resolved:
+            self._resolved["initial_prompt"] = _read_glossary(
+                self.initial_prompt_file, self.initial_prompt, "stt.initial_prompt_file"
+            )
+        return self._resolved["initial_prompt"]
+
+    def resolved_hotwords(self) -> str | None:
+        """Hotwords text, from the file when one is configured.
+
+        A campaign glossary is regenerated between sessions, so pointing at a file
+        is the ergonomic form — the same reason ``initial_prompt_file`` exists.
+        """
+        if "hotwords" not in self._resolved:
+            self._resolved["hotwords"] = _read_glossary(self.hotwords_file, self.hotwords, "stt.hotwords_file")
+        return self._resolved["hotwords"]
 
 
 class MergeSettings(BaseModel):

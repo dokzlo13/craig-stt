@@ -27,10 +27,11 @@ from bisect import bisect_right
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
 
+from craig_stt_dataset.models import Bleed, Segment, WordSpan
+
 from .audio.pcm import PcmTrack
 from .config import MergeSettings
 from .logging import get_logger
-from .models import Bleed, Segment, WordSpan
 from .stt.base import EngineSegment, EngineWord
 
 log = get_logger(__name__)

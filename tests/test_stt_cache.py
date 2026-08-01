@@ -102,6 +102,29 @@ def test_engine_parameter_changes_invalidate(field, value):
     assert print_for(SttSettings(**{field: value})) != print_for()
 
 
+def test_changing_the_hotwords_file_contents_invalidates(tmp_path):
+    """The fingerprint has to see through the path to the words themselves.
+
+    A per-session glossary is rewritten in place, so keying on the filename would
+    reuse a transcript produced with the previous session's terms.
+    """
+    words = tmp_path / "hotwords.txt"
+    words.write_text("first set of terms\n")
+    before = print_for(SttSettings(hotwords_file=words))
+
+    words.write_text("a different set of terms\n")
+
+    assert print_for(SttSettings(hotwords_file=words)) != before
+
+
+def test_hotwords_from_a_file_match_the_same_text_inline(tmp_path):
+    """How the terms arrived is not part of the identity; the terms are."""
+    words = tmp_path / "hotwords.txt"
+    words.write_text("rage sneak-attack\n")
+
+    assert print_for(SttSettings(hotwords_file=words)) == print_for(SttSettings(hotwords="rage sneak-attack"))
+
+
 def test_irrelevant_settings_do_not_invalidate():
     """Re-running with more GPU workers must not throw away hours of work."""
     assert print_for(SttSettings(workers=4)) == print_for(SttSettings(workers=1))

@@ -1,37 +1,57 @@
-"""Canonical output schemas.
+"""Canonical dataset schemas.
 
 These models *are* the product. Everything downstream (Markdown rendering, LLM
 summarisation, timeline extraction) reads ``segments.jsonl`` plus ``meta.json`` and
-nothing else, so field names here are a contract — see ``SCHEMA_VERSION``.
+nothing else, so field names here are a contract.
 
 Deliberately raw: text is verbatim ASR output. No name mapping, no punctuation
 repair, no speaker→character translation. That belongs to a separate tool.
+
+``SCHEMA_VERSION`` is the one version number in the system: it appears in
+``meta.json`` and in the manifest, and it increments only on a **breaking** change —
+a rename, a removal, a retype. Adding an optional field does not bump it, because
+readers accept unknown fields and fall back to documented defaults.
+
+Every model is a **tolerant reader**: unknown fields are accepted and preserved
+rather than dropped, so a dataset written by a newer producer survives a round trip
+through an older consumer.
 """
 
 from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+#: On-disk format version. Bumped only for breaking changes; see the module docstring.
 SCHEMA_VERSION = 1
 
 
-class Note(BaseModel):
+class DatasetModel(BaseModel):
+    """Base for everything read off disk.
+
+    ``extra="allow"`` is the tolerant-reader half of the compatibility promise: a
+    field added by a newer producer must neither raise nor be silently discarded.
+    """
+
+    model_config = ConfigDict(extra="allow")
+
+
+class Note(DatasetModel):
     """A marker the recorder dropped during the session (Craig ``/note``)."""
 
     t: float = Field(description="Seconds from recording start")
     text: str
 
 
-class WordSpan(BaseModel):
+class WordSpan(DatasetModel):
     t0: float
     t1: float
     w: str
     p: float | None = Field(default=None, description="Word probability")
 
 
-class Bleed(BaseModel):
+class Bleed(DatasetModel):
     """Cross-track leakage assessment for one segment.
 
     Set when the same utterance appears on several tracks — typically a participant
@@ -45,7 +65,7 @@ class Bleed(BaseModel):
     )
 
 
-class Segment(BaseModel):
+class Segment(DatasetModel):
     """One ASR segment, timestamped against the recording's global clock."""
 
     i: int = Field(description="Index in global time order")
@@ -64,7 +84,7 @@ class Segment(BaseModel):
     words: list[WordSpan] | None = None
 
 
-class SpeechRegion(BaseModel):
+class SpeechRegion(DatasetModel):
     """A VAD-detected speech region on one track."""
 
     track: int
@@ -72,7 +92,7 @@ class SpeechRegion(BaseModel):
     t1: float
 
 
-class TrackStats(BaseModel):
+class TrackStats(DatasetModel):
     track: int
     filename: str
     user_id: str | None = None
@@ -90,7 +110,7 @@ class TrackStats(BaseModel):
     skip_reason: str | None = None
 
 
-class RecordingMeta(BaseModel):
+class RecordingMeta(DatasetModel):
     id: str
     base_url: str | None = None
     guild: str | None = None
@@ -108,7 +128,7 @@ class RecordingMeta(BaseModel):
     notes: list[Note] = Field(default_factory=list)
 
 
-class Counts(BaseModel):
+class Counts(DatasetModel):
     tracks: int = 0
     tracks_transcribed: int = 0
     segments: int = 0
@@ -119,7 +139,7 @@ class Counts(BaseModel):
     bleed_suspect_segments: int = 0
 
 
-class Provenance(BaseModel):
+class Provenance(DatasetModel):
     """Everything needed to reproduce or invalidate this dataset."""
 
     craig_stt_version: str
@@ -166,7 +186,7 @@ class Provenance(BaseModel):
     rtf_speech: float | None = Field(default=None, description="Detected speech seconds / wall seconds")
 
 
-class TranscriptMeta(BaseModel):
+class TranscriptMeta(DatasetModel):
     schema_version: int = SCHEMA_VERSION
     recording: RecordingMeta
     tracks: list[TrackStats] = Field(default_factory=list)

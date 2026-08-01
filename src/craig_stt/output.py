@@ -20,10 +20,10 @@ from __future__ import annotations
 from collections.abc import Iterable
 from pathlib import Path
 
+from craig_stt_dataset.models import Segment, SpeechRegion, TranscriptMeta
 from pydantic import BaseModel
 
 from .logging import get_logger
-from .models import Segment, SpeechRegion, TranscriptMeta
 
 log = get_logger(__name__)
 

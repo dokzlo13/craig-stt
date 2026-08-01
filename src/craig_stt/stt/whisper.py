@@ -51,6 +51,7 @@ class FasterWhisperEngine:
         self._lock = threading.Lock()
         self._local = threading.local()
         self._initial_prompt = settings.resolved_initial_prompt()
+        self._hotwords = settings.resolved_hotwords()
         if self._initial_prompt and len(self._initial_prompt) > PROMPT_CHAR_WARN:
             log.warning(
                 "initial_prompt may exceed Whisper's 224-token prompt window and will be truncated",
@@ -133,7 +134,7 @@ class FasterWhisperEngine:
                 no_speech_threshold=s.no_speech_threshold,
                 condition_on_previous_text=s.condition_on_previous_text,
                 initial_prompt=self._initial_prompt,
-                hotwords=s.hotwords,
+                hotwords=self._hotwords,
                 word_timestamps=s.word_timestamps,
                 vad_filter=vad_options is not None,
                 # faster-whisper pops keys out of the dict it is given, so a shared one
@@ -179,7 +180,7 @@ class FasterWhisperEngine:
             "stt_workers": max(1, s.workers),
             "initial_prompt_chars": len(prompt) if prompt else None,
             "initial_prompt_sha256": hashlib.sha256(prompt.encode()).hexdigest() if prompt else None,
-            "hotwords": s.hotwords,
+            "hotwords": self._hotwords,
             "faster_whisper_version": faster_whisper.__version__,
             "ctranslate2_version": ctranslate2.__version__,
         }

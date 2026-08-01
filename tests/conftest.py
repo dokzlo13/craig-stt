@@ -41,6 +41,20 @@ SPEAKERS = [
     (3, "carol", "200000000000000003"),
 ]
 
+#: Every field ``Provenance`` requires. A partial one produces a meta.json the
+#: pipeline would never write, which the reader rightly refuses.
+PROVENANCE = {
+    "craig_stt_version": "0.0.0",
+    "python_version": "3.13.0",
+    "craig_format": "flac",
+    "sample_rate": 16000,
+    "engine": "faster-whisper",
+    "model": "test-model",
+    "device": "cpu",
+    "compute_type": "float16",
+    "language": "xx",
+}
+
 
 # ------------------------------------------------------------------ info.txt text
 
@@ -220,15 +234,43 @@ def error_handler() -> Callable[..., Callable[[httpx.Request], httpx.Response]]:
     return build
 
 
+@pytest.fixture(scope="module")
+def renderer() -> Any:
+    """``scripts/render_markdown.py`` loaded as a module.
+
+    It is stdlib-only and deliberately not importable as part of the package, so it
+    is loaded by path. Shared here because two suites need it: the renderer's own
+    tests, and the conformance test that keeps its turn assembly identical to the
+    SDK's.
+    """
+    import importlib.util
+    import sys
+
+    script = Path(__file__).resolve().parents[1] / "scripts" / "render_markdown.py"
+    spec = importlib.util.spec_from_file_location("render_markdown", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    # Registered before exec: the module's dataclasses use string annotations, and
+    # dataclasses resolves them through sys.modules[cls.__module__].
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 @pytest.fixture
 def dataset(tmp_path: Path) -> Callable[..., Path]:
-    """Write a minimal meta.json + segments.jsonl dataset, as the pipeline would."""
+    """Write a dataset the way the pipeline would: files first, manifest last.
+
+    ``manifest=False`` produces the shape every recording made before manifests
+    existed still has on disk, which readers must refuse rather than guess at.
+    """
 
     def build(
         segments: list[dict[str, Any]],
         *,
         meta: dict[str, Any] | None = None,
         notes: list[dict[str, Any]] | None = None,
+        manifest: bool = True,
     ) -> Path:
         root = tmp_path / "dataset"
         root.mkdir(parents=True, exist_ok=True)
@@ -256,12 +298,29 @@ def dataset(tmp_path: Path) -> Callable[..., Path]:
                 for track, nickname, _ in SPEAKERS
             ],
             "counts": {"tracks": 3, "tracks_transcribed": 3, "segments": len(segments), "speech_s": 30.0},
-            "provenance": {"model": "test-model", "compute_type": "float16", "language": "xx"},
+            "provenance": dict(PROVENANCE),
         }
         (root / "meta.json").write_text(json.dumps(meta if meta is not None else default_meta), encoding="utf-8")
         (root / "segments.jsonl").write_text(
             "".join(json.dumps(segment) + "\n" for segment in segments), encoding="utf-8"
         )
+        if manifest:
+            from craig_stt_dataset.manifest import build_manifest, write_manifest
+
+            body = meta if meta is not None else default_meta
+            # Derived exactly as the pipeline derives it, so the fixture cannot
+            # produce a combination the producer never would.
+            recording = body.get("recording") or {}
+            live = bool(isinstance(recording, dict) and recording.get("live_at_capture"))
+            write_manifest(
+                root,
+                build_manifest(
+                    root,
+                    recording_id=RECORDING_ID,
+                    produced_by={"tool": "craig-stt", "version": "0.0.0"},
+                    status="partial" if live else "complete",
+                ),
+            )
         return root
 
     return build

@@ -1,0 +1,301 @@
+{
+  "meta": {
+    "counts": {
+      "audio_s": 36.0,
+      "bleed_suspect_segments": 1,
+      "overlapping_segments": 1,
+      "segments": 4,
+      "speech_s": 6.0,
+      "tracks": 3,
+      "tracks_transcribed": 2,
+      "words": 8
+    },
+    "provenance": {
+      "batch_size": 8,
+      "beam_size": 5,
+      "compute_type": "float16",
+      "condition_on_previous_text": false,
+      "craig_container": "zip",
+      "craig_format": "flac",
+      "craig_stt_version": "0.0.0",
+      "decode_filter_expression": "highpass=f=80",
+      "decode_filters": [
+        "highpass"
+      ],
+      "device": "cpu",
+      "device_index": 0,
+      "engine": "faster-whisper",
+      "finished_at": "2020-01-02T04:00:30Z",
+      "language": "xx",
+      "model": "test-model",
+      "normalize": "percentile",
+      "python_version": "3.13.0",
+      "read_transforms": [
+        "gain"
+      ],
+      "sample_rate": 16000,
+      "started_at": "2020-01-02T04:00:00Z",
+      "stt_workers": 1,
+      "task": "transcribe",
+      "temperature": [
+        0.0
+      ],
+      "vad": {
+        "enabled": true,
+        "threshold": 0.5
+      },
+      "wall_s": 30.0,
+      "word_timestamps": true
+    },
+    "recording": {
+      "base_url": "https://craig.example.com",
+      "channel": "example-voice",
+      "channel_id": "100000000000000002",
+      "duration_s": 12.0,
+      "guild": "Example Guild",
+      "guild_id": "100000000000000001",
+      "id": "EXAMPLEREC01",
+      "live_at_capture": false,
+      "notes": [
+        {
+          "t": 2.0,
+          "text": "scene one"
+        }
+      ],
+      "requester": "requester",
+      "requester_id": "100000000000000003",
+      "start_time": "2020-01-02T03:04:05Z"
+    },
+    "schema_version": 1,
+    "tracks": [
+      {
+        "filename": "1-alice.flac",
+        "gain_db": 3.0,
+        "measured_dbfs": -21.0,
+        "pcm_duration_s": 12.0,
+        "segments": 3,
+        "skipped": false,
+        "source_duration_s": 12.0,
+        "speech_ratio": 0.33,
+        "speech_regions": 2,
+        "speech_s": 4.0,
+        "track": 1,
+        "user_id": "200000000000000001",
+        "username": "alice",
+        "words": 6
+      },
+      {
+        "filename": "2-bob.flac",
+        "gain_db": 0.0,
+        "measured_dbfs": -14.0,
+        "pcm_duration_s": 12.0,
+        "segments": 1,
+        "skipped": false,
+        "source_duration_s": 12.0,
+        "speech_ratio": 0.17,
+        "speech_regions": 1,
+        "speech_s": 2.0,
+        "track": 2,
+        "user_id": "200000000000000002",
+        "username": "bob",
+        "words": 2
+      },
+      {
+        "filename": "3-carol.flac",
+        "gain_db": 0.0,
+        "pcm_duration_s": 12.0,
+        "segments": 0,
+        "skip_reason": "no speech detected",
+        "skipped": true,
+        "source_duration_s": 12.0,
+        "speech_ratio": 0.0,
+        "speech_regions": 0,
+        "speech_s": 0.0,
+        "track": 3,
+        "user_id": "200000000000000003",
+        "username": "carol",
+        "words": 0
+      }
+    ]
+  },
+  "segments": [
+    {
+      "avg_logprob": -0.2,
+      "compression_ratio": 1.3,
+      "i": 0,
+      "no_speech_prob": 0.01,
+      "overlap": [],
+      "t0": 1.0,
+      "t1": 2.5,
+      "temperature": 0.0,
+      "text": "first line",
+      "track": 1,
+      "user_id": "200000000000000001",
+      "username": "alice",
+      "words": [
+        {
+          "p": 0.99,
+          "t0": 1.0,
+          "t1": 1.6,
+          "w": " first"
+        },
+        {
+          "p": 0.98,
+          "t0": 1.6,
+          "t1": 2.5,
+          "w": " line"
+        }
+      ]
+    },
+    {
+      "avg_logprob": -0.3,
+      "i": 1,
+      "overlap": [],
+      "t0": 3.2,
+      "t1": 4.0,
+      "text": "still alice",
+      "track": 1,
+      "user_id": "200000000000000001",
+      "username": "alice",
+      "words": [
+        {
+          "p": 0.95,
+          "t0": 3.2,
+          "t1": 3.6,
+          "w": " still"
+        },
+        {
+          "p": 0.9,
+          "t0": 3.6,
+          "t1": 4.0,
+          "w": " alice"
+        }
+      ]
+    },
+    {
+      "avg_logprob": -0.25,
+      "i": 2,
+      "overlap": [
+        1
+      ],
+      "t0": 5.0,
+      "t1": 6.0,
+      "text": "bob replies",
+      "track": 2,
+      "user_id": "200000000000000002",
+      "username": "bob",
+      "words": [
+        {
+          "p": 0.97,
+          "t0": 5.0,
+          "t1": 5.5,
+          "w": " bob"
+        },
+        {
+          "p": 0.93,
+          "t0": 5.5,
+          "t1": 6.0,
+          "w": " replies"
+        }
+      ]
+    },
+    {
+      "avg_logprob": -0.6,
+      "bleed": {
+        "delta_db": -11.4,
+        "louder_track": 2,
+        "suspect": true
+      },
+      "i": 3,
+      "overlap": [
+        2
+      ],
+      "t0": 5.4,
+      "t1": 6.1,
+      "text": "bob replies",
+      "track": 1,
+      "user_id": "200000000000000001",
+      "username": "alice",
+      "words": [
+        {
+          "p": 0.6,
+          "t0": 5.4,
+          "t1": 5.8,
+          "w": " bob"
+        },
+        {
+          "p": 0.55,
+          "t0": 5.8,
+          "t1": 6.1,
+          "w": " replies"
+        }
+      ]
+    }
+  ],
+  "speech": [
+    {
+      "t0": 0.9,
+      "t1": 4.1,
+      "track": 1
+    },
+    {
+      "t0": 5.3,
+      "t1": 6.2,
+      "track": 1
+    },
+    {
+      "t0": 4.9,
+      "t1": 6.1,
+      "track": 2
+    }
+  ],
+  "turns": [
+    {
+      "bleed_suspect": false,
+      "id": "t100-1",
+      "overlap": [],
+      "segment_indices": [
+        0,
+        1
+      ],
+      "t0": 1.0,
+      "t1": 4.0,
+      "text": "first line still alice",
+      "track": 1,
+      "user_id": "200000000000000001",
+      "username": "alice"
+    },
+    {
+      "bleed_suspect": false,
+      "id": "t500-2",
+      "overlap": [
+        1
+      ],
+      "segment_indices": [
+        2
+      ],
+      "t0": 5.0,
+      "t1": 6.0,
+      "text": "bob replies",
+      "track": 2,
+      "user_id": "200000000000000002",
+      "username": "bob"
+    },
+    {
+      "bleed_suspect": true,
+      "id": "t540-1",
+      "overlap": [
+        2
+      ],
+      "segment_indices": [
+        3
+      ],
+      "t0": 5.4,
+      "t1": 6.1,
+      "text": "bob replies",
+      "track": 1,
+      "user_id": "200000000000000001",
+      "username": "alice"
+    }
+  ]
+}

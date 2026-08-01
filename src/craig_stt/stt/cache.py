@@ -67,7 +67,7 @@ def fingerprint(
             "no_speech_threshold": settings.no_speech_threshold,
             "compression_ratio_threshold": settings.compression_ratio_threshold,
             "initial_prompt": hashlib.sha256(prompt.encode()).hexdigest() if prompt else None,
-            "hotwords": settings.hotwords,
+            "hotwords": settings.resolved_hotwords(),
         },
         "vad": vad_options,
     }

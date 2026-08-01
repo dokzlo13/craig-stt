@@ -1,49 +1,30 @@
 #!/usr/bin/env python3
 """Render a craig-stt dataset as one plain Markdown document.
 
-Deliberately dumb and deliberately separate from the pipeline: it reads
-``meta.json`` + ``segments.jsonl`` and writes Markdown. No LLM, no name mapping, no
-summarisation — this exists so a transcript can be read and judged by eye.
+Deliberately dumb and deliberately separate from the pipeline: it turns a dataset
+into Markdown. No LLM, no name mapping, no summarisation — this exists so a
+transcript can be read and judged by eye.
 
-Stdlib only, so it runs without the project's virtualenv::
+It reads through ``craig_stt_dataset`` rather than parsing files itself, which is
+what keeps it working when the dataset format moves and makes it the reference for
+how a consumer should be written. That means it needs the project environment::
 
-    python3 scripts/render_markdown.py data/<recording-id> -o session.md
-    python3 scripts/render_markdown.py data/<recording-id> --overlap --merge-gap 2.5
+    uv run python scripts/render_markdown.py data/<recording-id> -o session.md
+    uv run python scripts/render_markdown.py data/<recording-id> --overlap --merge-gap 2.5
+
+Turn assembly comes from the package too, so the turns here are the same turns any
+other consumer sees — including the IDs that generated documents cite as evidence.
 """
 
 from __future__ import annotations
 
 import argparse
-import json
 import sys
-from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
-# ----------------------------------------------------------------------- loading
-
-
-def load_dataset(target: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Accept a dataset directory or a segments.jsonl path."""
-    if target.is_dir():
-        meta_path, segments_path = target / "meta.json", target / "segments.jsonl"
-    else:
-        segments_path = target
-        meta_path = target.with_name("meta.json")
-
-    if not segments_path.is_file():
-        raise SystemExit(f"error: no segments.jsonl at {segments_path}")
-
-    meta: dict[str, Any] = {}
-    if meta_path.is_file():
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-    else:
-        print(f"warning: no meta.json at {meta_path}; header will be minimal", file=sys.stderr)
-
-    segments = [json.loads(line) for line in segments_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    return meta, segments
-
+from craig_stt_dataset import Dataset, Turn, open_dataset
+from craig_stt_dataset.errors import DatasetError
 
 # ------------------------------------------------------------------- formatting
 
@@ -62,115 +43,58 @@ def short_duration(seconds: float | None) -> str:
     return f"{total // 60}:{total % 60:02d}"
 
 
-def iso_to_human(value: str | None) -> str:
-    if not value:
+def human_time(value: datetime | None) -> str:
+    if value is None:
         return "-"
-    try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M:%S %Z") or value
-    except ValueError:
-        return value
+    return value.strftime("%Y-%m-%d %H:%M:%S %Z").strip()
 
 
-# ------------------------------------------------------------------------ turns
+# ---------------------------------------------------------------------- speakers
 
 
-@dataclass
-class Turn:
-    """Consecutive segments from one speaker, collapsed into a readable block."""
+def speaker_names(dataset: Dataset, turns: list[Turn]) -> dict[int, str]:
+    """Track number -> original Discord nickname, never invented.
 
-    track: int
-    speaker: str
-    t0: float
-    t1: float
-    texts: list[str] = field(default_factory=list)
-    overlap: set[int] = field(default_factory=set)
-    bleed: bool = False
-
-    @property
-    def text(self) -> str:
-        return " ".join(t.strip() for t in self.texts if t.strip())
-
-
-def speaker_names(meta: dict[str, Any], segments: list[dict[str, Any]]) -> dict[int, str]:
-    """Track number -> original Discord nickname, never invented."""
-    names: dict[int, str] = {}
-    for track in meta.get("tracks", []):
-        if name := track.get("username"):
-            names[track["track"]] = name
-    for segment in segments:
-        track = segment.get("track")
-        if track is not None and track not in names and (name := segment.get("username")):
-            names[track] = name
-    return names
-
-
-def build_turns(segments: list[dict[str, Any]], names: dict[int, str], merge_gap: float) -> list[Turn]:
-    """Group segments into turns, merging same-speaker runs separated by small gaps.
-
-    Turn-level output is what makes a 3 h transcript readable: it cuts the line count
-    several-fold versus one block per ASR segment.
+    Track stats are authoritative; the turns are a fallback for a dataset whose
+    metadata is thin. A track with no name anywhere renders as ``track N`` rather
+    than acquiring one.
     """
-    turns: list[Turn] = []
-    for segment in sorted(segments, key=lambda s: (s.get("t0", 0.0), s.get("track", 0))):
-        track = segment.get("track", 0)
-        bleed = bool((segment.get("bleed") or {}).get("suspect"))
-        current = turns[-1] if turns else None
-
-        mergeable = (
-            current is not None
-            and current.track == track
-            and current.bleed == bleed
-            and merge_gap > 0
-            and segment.get("t0", 0.0) - current.t1 <= merge_gap
-        )
-        if mergeable and current is not None:
-            current.t1 = max(current.t1, segment.get("t1", current.t1))
-            current.texts.append(segment.get("text", ""))
-            current.overlap.update(segment.get("overlap") or [])
-            continue
-
-        turns.append(
-            Turn(
-                track=track,
-                speaker=names.get(track, f"track {track}"),
-                t0=segment.get("t0", 0.0),
-                t1=segment.get("t1", 0.0),
-                texts=[segment.get("text", "")],
-                overlap=set(segment.get("overlap") or []),
-                bleed=bleed,
-            )
-        )
-    return [turn for turn in turns if turn.text]
+    names: dict[int, str] = {}
+    for speaker in dataset.speakers():
+        if speaker.username:
+            names[speaker.track] = speaker.username
+    for turn in turns:
+        if turn.track not in names and turn.username:
+            names[turn.track] = turn.username
+    return names
 
 
 # ----------------------------------------------------------------------- render
 
 
-def render_header(meta: dict[str, Any], names: dict[int, str], turns: list[Turn]) -> list[str]:
-    recording = meta.get("recording", {})
-    counts = meta.get("counts", {})
-    tracks = meta.get("tracks", [])
+def render_header(dataset: Dataset, turns: list[Turn]) -> list[str]:
+    meta = dataset.meta
+    recording = meta.recording
+    counts = meta.counts
 
-    title = " — ".join(p for p in (recording.get("guild"), recording.get("channel")) if p) or "Craig recording"
+    title = " — ".join(p for p in (recording.guild, recording.channel) if p) or "Craig recording"
     lines = [f"# {title}", ""]
 
     facts = [
-        ("Recording", recording.get("id", "-")),
-        ("Started", iso_to_human(recording.get("start_time"))),
-        ("Duration", short_duration(recording.get("duration_s"))),
-        ("Requester", recording.get("requester", "-")),
+        ("Recording", recording.id or "-"),
+        ("Started", human_time(recording.start_time)),
+        ("Duration", short_duration(recording.duration_s)),
+        ("Requester", recording.requester or "-"),
     ]
-    if counts:
-        transcribed = counts.get("tracks_transcribed", len(names))
-        total_tracks = counts.get("tracks", len(tracks))
-        facts.append(("Speakers", f"{transcribed} of {total_tracks} tracks with speech"))
-        facts.append(
-            ("Speech", f"{short_duration(counts.get('speech_s'))} across {counts.get('segments', 0)} segments")
-        )
+    if counts.tracks:
+        facts.append(("Speakers", f"{counts.tracks_transcribed} of {counts.tracks} tracks with speech"))
+        facts.append(("Speech", f"{short_duration(counts.speech_s)} across {counts.segments} segments"))
+    if dataset.status == "partial":
+        facts.append(("Capture", "**partial** — the recording was still in progress"))
     lines += [f"- **{label}:** {value}" for label, value in facts]
     lines.append("")
 
-    if tracks:
+    if meta.tracks:
         lines += [
             "| Track | Nickname | Speech | Share of track | Turns |",
             "| --- | --- | --- | --- | --- |",
@@ -178,36 +102,33 @@ def render_header(meta: dict[str, Any], names: dict[int, str], turns: list[Turn]
         turn_counts: dict[int, int] = {}
         for turn in turns:
             turn_counts[turn.track] = turn_counts.get(turn.track, 0) + 1
-        for track in tracks:
-            number = track.get("track")
-            nickname = track.get("username") or f"track {number}"
-            if track.get("skipped"):
+        for track in meta.tracks:
+            nickname = track.username or f"track {track.track}"
+            if track.skipped:
                 nickname += " *(no speech)*"
-            share = track.get("speech_ratio")
+            share = track.speech_ratio
             lines.append(
-                f"| {number} | {nickname} | {short_duration(track.get('speech_s'))} "
-                f"| {f'{share * 100:.1f}%' if share else '-'} | {turn_counts.get(number, 0)} |"
+                f"| {track.track} | {nickname} | {short_duration(track.speech_s)} "
+                f"| {f'{share * 100:.1f}%' if share else '-'} | {turn_counts.get(track.track, 0)} |"
             )
         lines.append("")
 
-    provenance = meta.get("provenance", {})
-    if provenance:
-        lines += [
-            "> Transcribed with {model} ({compute_type}), language {language}, Craig export {fmt}.".format(
-                model=provenance.get("model", "?"),
-                compute_type=provenance.get("compute_type", "?"),
-                language=provenance.get("language", "auto"),
-                fmt=provenance.get("craig_format", "?"),
-            ),
-            "> Verbatim ASR output — no punctuation repair, no name mapping.",
-            "",
-        ]
+    provenance = meta.provenance
+    lines += [
+        "> Transcribed with {model} ({compute_type}), language {language}, Craig export {fmt}.".format(
+            model=provenance.model or "?",
+            compute_type=provenance.compute_type or "?",
+            language=provenance.language or "auto",
+            fmt=provenance.craig_format or "?",
+        ),
+        "> Verbatim ASR output — no punctuation repair, no name mapping.",
+        "",
+    ]
     return lines
 
 
 def render(
-    meta: dict[str, Any],
-    segments: list[dict[str, Any]],
+    dataset: Dataset,
     *,
     merge_gap: float,
     show_overlap: bool,
@@ -216,41 +137,42 @@ def render(
     show_notes: bool,
     show_stats: bool,
 ) -> str:
-    names = speaker_names(meta, segments)
-    turns = build_turns(segments, names, merge_gap)
-    if skip_bleed:
-        turns = [t for t in turns if not t.bleed]
+    # drop_bleed belongs to the reader, not to this script: suspect turns are the
+    # same utterance heard on someone else's microphone, and which of the two you
+    # want is a display choice.
+    turns = list(dataset.turns(merge_gap_s=merge_gap, drop_bleed=skip_bleed))
+    names = speaker_names(dataset, turns)
 
     lines: list[str] = []
     if show_stats:
-        lines += render_header(meta, names, turns)
+        lines += render_header(dataset, turns)
 
     lines += ["## Transcript", ""]
 
-    notes = list(meta.get("recording", {}).get("notes", [])) if show_notes else []
-    notes.sort(key=lambda n: n.get("t", 0.0))
+    notes = sorted(dataset.meta.recording.notes, key=lambda n: n.t) if show_notes else []
     note_index = 0
 
     for turn in turns:
         # Craig's in-session markers are the cheapest scene-boundary signal there is,
         # so drop them into the timeline at the point they were recorded.
-        while note_index < len(notes) and notes[note_index].get("t", 0.0) <= turn.t0:
+        while note_index < len(notes) and notes[note_index].t <= turn.t0:
             note = notes[note_index]
-            lines += [f"> **note [{hms(note.get('t', 0.0))}]** {note.get('text', '')}".rstrip(), ""]
+            lines += [f"> **note [{hms(note.t)}]** {note.text}".rstrip(), ""]
             note_index += 1
 
         marks = []
         if show_overlap and turn.overlap:
             others = ", ".join(sorted(names.get(t, f"track {t}") for t in turn.overlap))
             marks.append(f"with {others}")
-        if show_bleed and turn.bleed:
+        if show_bleed and turn.bleed_suspect:
             marks.append("possible bleed")
         suffix = f" *({'; '.join(marks)})*" if marks else ""
 
-        lines += [f"**[{hms(turn.t0)}] {turn.speaker}**{suffix}", turn.text, ""]
+        speaker = names.get(turn.track, f"track {turn.track}")
+        lines += [f"**[{hms(turn.t0)}] {speaker}**{suffix}", turn.text, ""]
 
     for note in notes[note_index:]:
-        lines += [f"> **note [{hms(note.get('t', 0.0))}]** {note.get('text', '')}".rstrip(), ""]
+        lines += [f"> **note [{hms(note.t)}]** {note.text}".rstrip(), ""]
 
     return "\n".join(lines).rstrip() + "\n"
 
@@ -263,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         description="Render a craig-stt dataset as one plain Markdown document.",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
     )
-    parser.add_argument("dataset", type=Path, help="Dataset directory, or a segments.jsonl path")
+    parser.add_argument("dataset", type=Path, help="Dataset directory, or its dataset.json")
     parser.add_argument("-o", "--out", type=Path, help="Write here instead of stdout")
     parser.add_argument(
         "--merge-gap",
@@ -279,13 +201,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-stats", action="store_true", help="Transcript only, no header or track table")
     args = parser.parse_args(argv)
 
-    meta, segments = load_dataset(args.dataset)
-    if not segments:
-        print("warning: dataset contains no segments", file=sys.stderr)
+    try:
+        dataset = open_dataset(args.dataset)
+    except DatasetError as exc:
+        # The reader's messages already name the fix — a missing manifest points at
+        # `craig-stt manifest`, a too-new dataset at the upgrade command.
+        raise SystemExit(f"error: {exc}") from exc
 
     document = render(
-        meta,
-        segments,
+        dataset,
         merge_gap=args.merge_gap,
         show_overlap=args.overlap,
         show_bleed=not args.no_bleed,

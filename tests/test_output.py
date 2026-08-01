@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from craig_stt.models import (
+from craig_stt_dataset.models import (
     Bleed,
     Counts,
     Note,
@@ -20,6 +20,7 @@ from craig_stt.models import (
     TranscriptMeta,
     WordSpan,
 )
+
 from craig_stt.output import write_meta, write_segments, write_speech_regions
 
 

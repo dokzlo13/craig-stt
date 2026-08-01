@@ -12,13 +12,14 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from craig_stt_dataset.errors import DatasetError
 from rich.table import Table
 
 from . import __version__
 from .config import FORMAT_NOTES, Settings, load_settings, nest_overrides
 from .console import STDOUT as console
 from .craig import CraigClient, RecordingSource, parse_source
-from .errors import CraigSttError
+from .errors import ConfigError, CraigSttError
 from .logging import close as close_logs
 from .logging import configure, get_logger
 from .paths import dir_size, expand, hf_dir, model_dir, pin_library_caches
@@ -102,7 +103,10 @@ def transcribe(
     ctx: typer.Context,
     source: Annotated[str, typer.Argument(help="Craig /rec URL, /dl URL, local .zip, or extracted directory")],
     key: Annotated[str | None, typer.Option(help="Recording key, if not in the URL")] = None,
-    out_dir: Annotated[Path | None, typer.Option("--out-dir", "-o", help="Where to write the dataset")] = None,
+    out_dir: Annotated[
+        Path | None,
+        typer.Option("--out-dir", "-o", help="Deprecated: a dataset is one directory. Use --work-dir."),
+    ] = None,
     model: Annotated[str | None, typer.Option(help="Whisper model (e.g. large-v3, medium)")] = None,
     language: Annotated[str | None, typer.Option(help="Spoken language code, e.g. ru")] = None,
     compute_type: Annotated[str | None, typer.Option(help="float16 (default), bfloat16, float32")] = None,
@@ -110,6 +114,8 @@ def transcribe(
     workers: Annotated[int | None, typer.Option(help="Concurrent tracks on the GPU")] = None,
     initial_prompt: Annotated[str | None, typer.Option(help="Glossary text to bias recognition")] = None,
     initial_prompt_file: Annotated[Path | None, typer.Option(help="Read the glossary from a file")] = None,
+    hotwords: Annotated[str | None, typer.Option(help="Terms biased in every window (see README)")] = None,
+    hotwords_file: Annotated[Path | None, typer.Option(help="Read the hotword list from a file")] = None,
     craig_format: Annotated[
         str | None, typer.Option("--format", help="Craig export format (see `craig-stt formats`)")
     ] = None,
@@ -129,6 +135,16 @@ def transcribe(
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Prepare and run VAD, then stop before the GPU")] = False,
 ) -> None:
     """Fetch a recording and produce segments.jsonl + meta.json."""
+    if out_dir is not None:
+        # Checked here rather than deep in the pipeline: the guard used to fire only
+        # after acquire(), so a user passing -o cooked and downloaded the whole export
+        # before being told it was unusable.
+        raise ConfigError(
+            "--out-dir is no longer supported: a dataset is exactly one directory, and splitting "
+            "the JSON away from source/, pcm/ and stt/ produces a dataset its manifest cannot "
+            "describe. Use --work-dir to choose where the recording directory is created."
+        )
+
     context: Context = ctx.obj
     context.overrides.update(
         {
@@ -142,6 +158,8 @@ def transcribe(
             "stt.workers": workers,
             "stt.initial_prompt": initial_prompt,
             "stt.initial_prompt_file": initial_prompt_file,
+            "stt.hotwords": hotwords,
+            "stt.hotwords_file": hotwords_file,
             "merge.drop_bleed": drop_bleed,
             "audio.filters": _parse_list(filters),
             "audio.read_transforms": _parse_list(read_transforms),
@@ -314,6 +332,116 @@ def doctor(ctx: typer.Context) -> None:
 
 
 @app.command()
+def manifest(
+    dataset_dir: Annotated[Path, typer.Argument(help="A dataset directory written by transcribe")],
+    force: Annotated[bool, typer.Option("--force", help="Overwrite an existing manifest")] = False,
+) -> None:
+    """Describe an existing dataset with a ``dataset.json`` manifest.
+
+    Datasets written before manifests existed are still perfectly good datasets, and
+    re-transcribing one to obtain a manifest would cost GPU hours to produce bytes
+    that are already on disk. This reads what is there and writes the description.
+    """
+    import json
+
+    from craig_stt_dataset.manifest import build_manifest, manifest_path, write_manifest
+
+    target = expand(dataset_dir)
+    if manifest_path(target).exists() and not force:
+        console.print(f"[yellow]{manifest_path(target)} already exists; pass --force to overwrite[/yellow]")
+        raise typer.Exit(1)
+
+    meta_file = target / "meta.json"
+    if not meta_file.exists():
+        console.print(f"[red]{target} does not look like a dataset: no meta.json[/red]")
+        raise typer.Exit(1)
+
+    meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    recording = meta.get("recording", {})
+    recording_id = recording.get("id") or target.name
+    produced_by = {"tool": "craig-stt", "version": meta.get("provenance", {}).get("craig_stt_version", __version__)}
+
+    # Newest, not first: a re-cook leaves the previous <jobid>.zip in place, and
+    # lexicographic order would describe the superseded export.
+    archives = sorted((target / "source").glob("*.zip"), key=lambda p: p.stat().st_mtime, reverse=True)
+    archives = archives if (target / "source").is_dir() else []
+
+    built = build_manifest(
+        target,
+        recording_id=recording_id,
+        produced_by=produced_by,
+        status="partial" if recording.get("live_at_capture") else "complete",
+        archive=archives[0] if archives else None,
+    )
+    path = write_manifest(target, built)
+
+    table = Table("Role", "Path", "Size", "Records", title=f"manifest {built.schema_version}")
+    for entry in built.files:
+        table.add_row(
+            entry.role,
+            entry.path,
+            f"{entry.bytes:,}" if entry.bytes is not None else "-",
+            str(entry.records) if entry.records is not None else "-",
+        )
+    console.print(table)
+    console.print(f"recording [bold]{recording_id}[/bold], status [bold]{built.status}[/bold]")
+    console.print(f"wrote {path}")
+
+
+@app.command()
+def prune(
+    dataset_dir: Annotated[Path, typer.Argument(help="A dataset directory written by transcribe")],
+    role: Annotated[
+        list[str] | None,
+        typer.Option("--role", help="Role to remove; repeatable. Default: pcm and extracted tracks."),
+    ] = None,
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Report what would be freed and stop")] = False,
+) -> None:
+    """Delete the regenerable parts of a dataset and re-describe what is left.
+
+    Decoded PCM dominates a dataset's size and rebuilds from the archive in minutes,
+    so it is the obvious thing to reclaim once a recording is transcribed. The
+    archive itself is never prunable — nothing regenerates the recording — and the
+    transcription cache is left alone unless named with ``--role stt_cache``,
+    because rebuilding that one means running the GPU over the session again.
+    """
+    from craig_stt_dataset.prune import prunable_roles
+    from craig_stt_dataset.prune import prune as prune_dataset
+
+    target = expand(dataset_dir)
+    available = prunable_roles(target)
+    # stt_cache is prunable — it rebuilds — but rebuilding it means running the GPU
+    # over the whole recording again, where pcm/ is minutes of ffmpeg. Deleting it
+    # has to be asked for by name.
+    roles = role or [name for name in available if name != "stt_cache"]
+
+    # "Regenerable from the archive" is the premise of pruning extracted tracks. When
+    # the source was a local zip elsewhere on disk, the dataset has no archive of its
+    # own and that premise silently fails.
+    from craig_stt_dataset.manifest import read_manifest
+
+    if "audio_extracted" in roles and read_manifest(target).file("audio_archive") is None:
+        console.print(
+            "[yellow]this dataset has no archive of its own, so extracted tracks cannot be regenerated from it[/yellow]"
+        )
+        raise typer.Exit(1)
+    if not roles:
+        console.print("[yellow]nothing to prune[/yellow]")
+        return
+
+    report = prune_dataset(target, roles, dry_run=dry_run)
+    if report.empty:
+        console.print("[yellow]nothing to prune[/yellow]")
+        return
+
+    freed = f"{report.bytes_freed / 1e9:.2f} GB" if report.bytes_freed > 1e9 else f"{report.bytes_freed / 1e6:.1f} MB"
+    verb = "would free" if dry_run else "freed"
+    console.print(f"{verb} [bold]{freed}[/bold] from {', '.join(report.roles)}")
+    if not dry_run:
+        console.print("re-running transcribe will re-decode; the transcription cache is untouched unless pruned")
+
+
+@app.command()
 def formats() -> None:
     """Craig export formats, and what each costs the recording node."""
     table = Table("Format", "Notes", title="Craig export formats (container=zip)")
@@ -403,7 +531,7 @@ def run() -> None:
     """Entry point wrapper that turns expected failures into one clean line."""
     try:
         app()
-    except CraigSttError as exc:
+    except (CraigSttError, DatasetError) as exc:
         console.print(f"[red]error:[/red] {exc}")
         raise SystemExit(1) from exc
     except KeyboardInterrupt:

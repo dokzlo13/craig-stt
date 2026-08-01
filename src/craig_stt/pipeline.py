@@ -26,6 +26,17 @@ from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
+from craig_stt_dataset.manifest import build_manifest, remove_manifest, write_manifest
+from craig_stt_dataset.models import (
+    Counts,
+    Provenance,
+    RecordingMeta,
+    Segment,
+    SpeechRegion,
+    TrackStats,
+    TranscriptMeta,
+)
+
 from . import __version__, acquisition
 from .archive import InfoTxt, TrackFile, discover_tracks, extract_archive, parse_info_txt, peek_recording_id
 from .audio import (
@@ -40,10 +51,9 @@ from .audio import (
 from .audio.pcm import PcmTrack
 from .config import Settings
 from .craig import CraigClient, DirectSource, LocalSource, RecordingResponse, RecordingSource, Source
-from .errors import ArchiveError, AudioError, JobFailedError, RecordingLiveError, SourceError
+from .errors import ArchiveError, AudioError, ConfigError, JobFailedError, RecordingLiveError, SourceError
 from .logging import get_logger
 from .merge import TrackResult, merge_tracks
-from .models import Counts, Provenance, RecordingMeta, Segment, SpeechRegion, TrackStats, TranscriptMeta
 from .output import write_meta, write_segments, write_speech_regions
 from .paths import WorkLayout, expand
 from .progress import NullReporter, Reporter
@@ -115,6 +125,7 @@ class Pipeline:
 
         acquired = self.acquire(source, force=force, recook=recook)
         layout = WorkLayout(self.settings.work_dir, acquired.recording_id, self.settings.output_dir)
+        _require_single_directory_dataset(layout)
         layout.ensure()
 
         # acquire may discover that cached intermediates describe different audio
@@ -141,12 +152,47 @@ class Pipeline:
         # A dry run writes nothing: meta.json describes a transcript, and emitting one
         # with zero segments next to a real segments.jsonl would misreport the dataset.
         if not dry_run:
-            write_segments(layout.segments_file, segments)
-            if self.settings.emit_speech_regions:
-                write_speech_regions(layout.speech_file, _speech_records(prepared))
-            write_meta(layout.meta_file, meta)
+            self._write_outputs(layout, acquired, meta, segments, prepared)
 
         return PipelineResult(meta=meta, segments=segments, layout=layout, wall_s=wall)
+
+    def _write_outputs(
+        self,
+        layout: WorkLayout,
+        acquired: Acquired,
+        meta: TranscriptMeta,
+        segments: list[Segment],
+        prepared: list[PreparedTrack],
+    ) -> None:
+        """Write the dataset: manifest gone first, manifest written last.
+
+        The ordering is the point, and it is not obvious. Re-running overwrites
+        ``segments.jsonl`` before anything else, so a failure part-way through would
+        leave new segments beside a manifest still advertising the *previous*
+        digest — and a consumer keying on that digest reports "nothing changed" and
+        serves a stale transcript. Removing it first turns that silent staleness into
+        an observable absence.
+        """
+        remove_manifest(layout.output)
+        write_segments(layout.segments_file, segments)
+        if self.settings.emit_speech_regions:
+            write_speech_regions(layout.speech_file, _speech_records(prepared))
+        else:
+            # Turning the setting off must not leave the previous run's regions behind:
+            # build_manifest describes whatever exists, so a stale speech.jsonl would be
+            # digested afresh and published as an artifact of *this* run.
+            layout.speech_file.unlink(missing_ok=True)
+        write_meta(layout.meta_file, meta)
+
+        manifest = build_manifest(
+            layout.output,
+            recording_id=meta.recording.id,
+            produced_by={"tool": "craig-stt", "version": __version__},
+            status="partial" if meta.recording.live_at_capture else "complete",
+            archive=acquired.archive,
+        )
+        path = write_manifest(layout.output, manifest)
+        log.info("wrote manifest", path=str(path), schema_version=manifest.schema_version, status=manifest.status)
 
     # ================================================================= acquire
 
@@ -722,7 +768,7 @@ class Pipeline:
             stt_workers=max(1, stt.workers),
             initial_prompt_chars=len(prompt) if prompt else None,
             initial_prompt_sha256=hashlib.sha256(prompt.encode()).hexdigest() if prompt else None,
-            hotwords=stt.hotwords,
+            hotwords=stt.resolved_hotwords(),
             ffmpeg_version=ffmpeg_version(),
             faster_whisper_version=_module_version("faster_whisper"),
             ctranslate2_version=_module_version("ctranslate2"),
@@ -767,6 +813,22 @@ def _module_version(name: str) -> str | None:
         return version(name)
     except PackageNotFoundError:  # pragma: no cover - both are hard dependencies
         return None
+
+
+def _require_single_directory_dataset(layout: WorkLayout) -> None:
+    """A dataset is exactly one directory.
+
+    ``--out-dir`` would put meta.json/segments.jsonl somewhere other than the work
+    root while ``source/``, ``pcm/`` and ``stt/`` stay behind — a split the manifest
+    has no way to describe, and a consumer no way to detect. Refuse it rather than
+    write a dataset that lies about where its own files are.
+    """
+    if layout.output != layout.root:
+        raise ConfigError(
+            "output_dir must match the work directory: a dataset is one directory, and "
+            f"splitting outputs ({layout.output}) from intermediates ({layout.root}) "
+            "produces a dataset whose manifest cannot describe it"
+        )
 
 
 def _speech_records(prepared: list[PreparedTrack]) -> list[SpeechRegion]:
