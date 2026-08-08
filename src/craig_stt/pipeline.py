@@ -45,6 +45,7 @@ from .audio import (
     detect_speech,
     ffmpeg_version,
     fit_read_chain,
+    preload_vad,
     probe_duration,
     total_speech_s,
 )
@@ -57,6 +58,14 @@ from .merge import TrackResult, merge_tracks
 from .output import write_meta, write_segments, write_speech_regions
 from .paths import WorkLayout, expand
 from .progress import NullReporter, Reporter
+from .roster import (
+    IgnoreDecision,
+    IgnoredTrack,
+    Participant,
+    build_roster,
+    describe_roster,
+    resolve_ignored,
+)
 from .stt import cache as stt_cache
 from .stt import create_engine
 from .stt.base import EngineInfo, EngineSegment
@@ -79,6 +88,11 @@ class Acquired:
     dynaudnorm: bool | None = None
     live: bool = False
     stale_cache: bool = False
+    roster: list[Participant] = field(default_factory=list)
+    #: Tracks excluded before cooking. ``prepare`` resolves the exclusion again against
+    #: the roster the archive actually contains and replaces this with the union, because
+    #: a reused cook job may predate the exclusion and a local archive never saw one.
+    ignored: list[IgnoredTrack] = field(default_factory=list)
 
 
 @dataclass(slots=True)
@@ -285,9 +299,14 @@ class Pipeline:
                 log.info("previous capture was live, requesting a fresh export")
             recook = recook or recording.live or bool(previous and previous.live)
 
+            # Resolve exclusions before cooking: a track dropped here is a track the
+            # Craig node never encodes and we never download.
+            roster = build_roster(api=recording)
+            decision = self._resolve_ignored(roster)
+            ignored = set(decision.numbers)
+
             # The kitchen only reports tracks it has already started, so the true total
             # for progress has to come from the recording's user list.
-            ignored = set(cfg.ignore_tracks)
             expected_tracks = sum(1 for user in recording.users if user.track not in ignored) or None
             job = self._resolve_job(
                 client,
@@ -295,6 +314,7 @@ class Pipeline:
                 recook=recook,
                 live=recording.live,
                 total_tracks=expected_tracks,
+                ignore=ignored,
             )
             if not job.output_file_name:
                 raise JobFailedError(f"cook job {job.id} completed without an output file")
@@ -335,7 +355,28 @@ class Pipeline:
             dynaudnorm=job.options.dynaudnorm,
             live=recording.live,
             stale_cache=stale,
+            roster=roster,
+            ignored=_ignored_tracks(roster, decision.tracks, {}),
         )
+
+    def _resolve_ignored(self, roster: list[Participant], *, warn: bool = True) -> IgnoreDecision:
+        cfg = self.settings.craig
+        decision = resolve_ignored(
+            roster,
+            cfg.ignore_users,
+            ignore_bots=cfg.ignore_bots,
+            ignore_tracks=cfg.ignore_tracks,
+        )
+        if warn and decision.unmatched:
+            # Not an error: a configured ignore list is shared across sessions, and a
+            # participant simply not being in this one is normal. Print the roster so a
+            # misspelt name is visible rather than looking like an absent user.
+            log.warning(
+                "ignore list named nobody in this recording",
+                patterns=decision.unmatched,
+                roster=describe_roster(roster),
+            )
+        return decision
 
     def _resolve_job(
         self,
@@ -345,21 +386,40 @@ class Pipeline:
         recook: bool,
         live: bool = False,
         total_tracks: int | None = None,
+        ignore: set[int] | None = None,
     ):
         cfg = self.settings.craig
+        ignore = ignore or set()
         existing = client.get_job(recording_id)
 
         if existing is not None and not recook:
             if existing.status == "complete" and cfg.reuse_completed_job and not live:
-                if existing.options.format and existing.options.format != cfg.format:
-                    log.warning(
-                        "reusing a completed job in a different format",
-                        have=existing.options.format,
-                        configured=cfg.format,
-                    )
-                log.info("reusing completed cook job", job_id=existing.id, file=existing.output_file_name)
-                return existing
-            if existing.active:
+                # A completed export that dropped a track this run wants is missing a
+                # speaker, and no local filter can bring one back: it has to be cooked
+                # again. Dropping *fewer* tracks than we want is fine — prepare()
+                # filters the rest out locally, which is far cheaper than a re-cook.
+                already = set(existing.options.ignored_tracks or ())
+                if already <= ignore:
+                    if existing.options.format and existing.options.format != cfg.format:
+                        log.warning(
+                            "reusing a completed job in a different format",
+                            have=existing.options.format,
+                            configured=cfg.format,
+                        )
+                    if ignore - already:
+                        log.info(
+                            "completed job carries tracks this run excludes; filtering them locally",
+                            tracks=sorted(ignore - already),
+                        )
+                    log.info("reusing completed cook job", job_id=existing.id, file=existing.output_file_name)
+                    return existing
+                log.info(
+                    "re-cooking: the completed job excludes a track this run needs",
+                    job_id=existing.id,
+                    job_ignored=sorted(already),
+                    configured=sorted(ignore),
+                )
+            elif existing.active:
                 log.info("waiting on the cook job already running", job_id=existing.id, status=existing.status)
                 return self._wait_for_job(client, recording_id, total_tracks=total_tracks)
 
@@ -375,7 +435,7 @@ class Pipeline:
             fmt=cfg.format,
             container=cfg.container,
             dynaudnorm=cfg.dynaudnorm,
-            ignore_tracks=cfg.ignore_tracks or None,
+            ignore_tracks=sorted(ignore) or None,
         )
         return self._wait_for_job(client, recording_id, total_tracks=total_tracks)
 
@@ -441,9 +501,43 @@ class Pipeline:
 
     # ================================================================= prepare
 
+    def _drop_ignored(self, acquired: Acquired, layout: WorkLayout, tracks: list[TrackFile]) -> list[TrackFile]:
+        """Remove excluded tracks before anything expensive touches them.
+
+        Resolved again here, against the roster the archive actually contains, because
+        the cook-time exclusion covers only ``RecordingSource``: a local zip, a ``/dl``
+        URL and a reused cook job all arrive carrying every track.
+        """
+        acquired.roster = build_roster(acquired.info, acquired.api, tracks)
+        # The API path already warned while resolving before the cook; warning again
+        # here would double every message for the same unmatched pattern.
+        decision = self._resolve_ignored(acquired.roster, warn=acquired.api is None)
+        reasons = {ignored.track: ignored.reason for ignored in acquired.ignored} | decision.tracks
+        acquired.ignored = _ignored_tracks(acquired.roster, reasons, {t.track: t.path.name for t in tracks})
+        if not reasons:
+            return tracks
+
+        kept = [track for track in tracks if track.track not in reasons]
+        if not kept:
+            raise ConfigError(
+                "every track in this recording is excluded; check craig.ignore_users, "
+                "craig.ignore_tracks and craig.ignore_bots"
+            )
+        for ignored in acquired.ignored:
+            log.info("excluding track", track=ignored.track, username=ignored.username, reason=ignored.reason)
+            # An earlier run may have decoded and transcribed this track. build_manifest
+            # digests the pcm/ and stt/ directories whole, so leftovers would be
+            # published as artifacts of *this* run — the trap emit_speech_regions guards
+            # against, one directory over. The glob is what matters: both writers leave
+            # sidecars (`.recipe`, `.part`) that unlinking the named file alone keeps.
+            for path in (layout.pcm_file(ignored.track), layout.stt_file(ignored.track)):
+                for stale in path.parent.glob(f"{path.name}*"):
+                    stale.unlink(missing_ok=True)
+        return kept
+
     def prepare(self, acquired: Acquired, layout: WorkLayout, *, force: bool = False) -> list[PreparedTrack]:
-        tracks = discover_tracks(acquired.directory)
-        identities = _identities(acquired)
+        tracks = self._drop_ignored(acquired, layout, discover_tracks(acquired.directory))
+        identities = {p.track: (p.username, p.user_id) for p in acquired.roster}
         audio = self.settings.audio
         expression = build_filter_expression(audio.filters)
         log.info(
@@ -520,6 +614,9 @@ class Pipeline:
             return
 
         options = vad.to_options()
+        # Before the live display opens: importing onnxruntime prints to stderr, and a
+        # writer that does not go through console.py tears the progress bar apart.
+        preload_vad()
         self.reporter.start_stage("detecting speech", total=len(prepared))
         # Deliberately not decode_workers: each VAD worker holds the float32 track plus the
         # model's own padded copy and feature matrix — roughly 3x the track — whereas a
@@ -715,6 +812,22 @@ class Pipeline:
             )
             for track in prepared
         ]
+        # An excluded track is recorded, not omitted: a consumer seeing tracks 2..7 has
+        # otherwise no way to tell a deliberate exclusion from a lost participant. It
+        # carries no durations because nothing decoded it, and no filename at all when
+        # it was excluded before cooking and never reached the disk.
+        stats += [
+            TrackStats(
+                track=ignored.track,
+                filename=ignored.filename or "",
+                user_id=ignored.user_id,
+                username=ignored.username,
+                skipped=True,
+                skip_reason=ignored.reason,
+            )
+            for ignored in acquired.ignored
+        ]
+        stats.sort(key=lambda t: t.track)
 
         audio_s = sum(t.pcm.duration_s for t in prepared)
         speech_s = sum(t.speech_s for t in prepared)
@@ -777,10 +890,13 @@ class Pipeline:
             wall_s=round(wall_s, 2),
             rtf_audio=round(audio_s / wall_s, 2) if wall_s > 0 else None,
             rtf_speech=round(speech_s / wall_s, 2) if wall_s > 0 else None,
+            ignore_bots=settings.craig.ignore_bots,
+            ignore_users=list(settings.craig.ignore_users) or None,
+            ignored_tracks=[ignored.track for ignored in acquired.ignored] or None,
         )
 
         counts = Counts(
-            tracks=len(prepared),
+            tracks=len(stats),
             tracks_transcribed=sum(1 for t in prepared if not t.skipped),
             segments=len(segments),
             words=sum(len(s.words or []) for s in segments),
@@ -839,19 +955,26 @@ def _speech_records(prepared: list[PreparedTrack]) -> list[SpeechRegion]:
     ]
 
 
-def _identities(acquired: Acquired) -> dict[int, tuple[str | None, str | None]]:
-    """Map track number -> (username, user_id).
-
-    The API is authoritative because it carries the real track number. ``info.txt``
-    lists tracks in order, so its index is the fallback.
-    """
-    identities: dict[int, tuple[str | None, str | None]] = {}
-    for index, (username, user_id) in enumerate(acquired.info.tracks, start=1):
-        identities[index] = (username, user_id)
-    if acquired.api:
-        for user in acquired.api.users:
-            identities[user.track] = (user.username or user.global_name, user.id)
-    return identities
+def _ignored_tracks(
+    roster: list[Participant],
+    reasons: dict[int, str],
+    filenames: dict[int, str],
+) -> list[IgnoredTrack]:
+    """Describe each excluded track well enough for ``meta.json`` to name the speaker."""
+    known = {p.track: p for p in roster}
+    ignored = []
+    for track in sorted(reasons):
+        participant = known.get(track)
+        ignored.append(
+            IgnoredTrack(
+                track=track,
+                reason=reasons[track],
+                user_id=participant.user_id if participant else None,
+                username=participant.username if participant else None,
+                filename=filenames.get(track),
+            )
+        )
+    return ignored
 
 
 def _read_info(directory: Path) -> InfoTxt:

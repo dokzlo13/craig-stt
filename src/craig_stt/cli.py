@@ -24,6 +24,7 @@ from .logging import close as close_logs
 from .logging import configure, get_logger
 from .paths import dir_size, expand, hf_dir, model_dir, pin_library_caches
 from .progress import NullReporter, Reporter, RichReporter
+from .roster import build_roster, resolve_ignored
 
 app = typer.Typer(
     name="craig-stt",
@@ -119,6 +120,17 @@ def transcribe(
     craig_format: Annotated[
         str | None, typer.Option("--format", help="Craig export format (see `craig-stt formats`)")
     ] = None,
+    ignore_user: Annotated[
+        list[str] | None,
+        typer.Option("--ignore-user", help="Exclude a participant by name or Discord ID; repeatable"),
+    ] = None,
+    ignore_track: Annotated[
+        list[int] | None, typer.Option("--ignore-track", help="Exclude a track by number; repeatable")
+    ] = None,
+    ignore_bots: Annotated[
+        bool | None,
+        typer.Option("--ignore-bots/--no-ignore-bots", help="Exclude accounts Discord marks as bots"),
+    ] = None,
     filters: Annotated[
         str | None, typer.Option(help="Comma-separated decode-time filters, or 'none' (see `craig-stt filters`)")
     ] = None,
@@ -151,6 +163,9 @@ def transcribe(
             "output_dir": out_dir,
             "craig.key": key,
             "craig.format": craig_format,
+            "craig.ignore_users": ignore_user or None,
+            "craig.ignore_tracks": ignore_track or None,
+            "craig.ignore_bots": ignore_bots,
             "stt.model": model,
             "stt.language": language,
             "stt.compute_type": compute_type,
@@ -189,6 +204,14 @@ def info(
     ctx: typer.Context,
     source: Annotated[str, typer.Argument(help="Craig /rec URL or recording ID")],
     key: Annotated[str | None, typer.Option(help="Recording key, if not in the URL")] = None,
+    ignore_user: Annotated[
+        list[str] | None,
+        typer.Option("--ignore-user", help="Try an exclusion pattern against this roster; repeatable"),
+    ] = None,
+    ignore_bots: Annotated[
+        bool | None,
+        typer.Option("--ignore-bots/--no-ignore-bots", help="Exclude accounts Discord marks as bots"),
+    ] = None,
     insecure: Annotated[
         bool | None, typer.Option("--insecure", help="Skip TLS verification (self-signed Craig)")
     ] = None,
@@ -201,6 +224,8 @@ def info(
     context.overrides.update(
         {
             "craig.key": key,
+            "craig.ignore_users": ignore_user or None,
+            "craig.ignore_bots": ignore_bots,
             "craig.verify_tls": False if insecure else None,
             "craig.ca_bundle": ca_bundle,
         }
@@ -237,13 +262,29 @@ def info(
         table.add_row("Latest job", f"{job.status} ({job.options.format or '?'}) {job.output_file_name or ''}".strip())
     console.print(table)
 
-    users = Table("Track", "User", "ID", title="Tracks")
-    for user in sorted(recording.users, key=lambda u: u.track):
-        users.add_row(str(user.track), user.username or user.global_name or "unknown", user.id)
+    # Resolving the exclusion here is the cheap way to check an ignore list: getting it
+    # wrong is otherwise only visible after a multi-hour cook.
+    roster = build_roster(api=recording)
+    decision = resolve_ignored(
+        roster,
+        settings.craig.ignore_users,
+        ignore_bots=settings.craig.ignore_bots,
+        ignore_tracks=settings.craig.ignore_tracks,
+    )
+    users = Table("Track", "User", "ID", "Excluded", title="Tracks")
+    for participant in roster:
+        users.add_row(
+            str(participant.track),
+            participant.display,
+            participant.user_id or "",
+            decision.tracks.get(participant.track, "").removeprefix("ignored: ") or "-",
+        )
     console.print(users)
+    for pattern in decision.unmatched:
+        console.print(f"[yellow]nobody in this recording matches {pattern!r}[/yellow]")
 
     if recording.duration:
-        _print_cost_estimate(recording.duration, len(recording.users))
+        _print_cost_estimate(recording.duration, len(recording.users) - len(decision.tracks))
 
 
 # =================================================================== setup

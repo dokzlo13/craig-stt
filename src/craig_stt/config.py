@@ -49,7 +49,16 @@ class CraigSettings(BaseModel):
     format: RecordingFormat = "flac"
     container: Literal["zip"] = "zip"
     dynaudnorm: bool = Field(default=False, description="Ask Craig to normalise. Off: we normalise locally instead")
+    # Exclusion. Track numbers are assigned per recording by join order, so naming a
+    # participant is the only form that survives from one session to the next.
     ignore_tracks: list[int] = Field(default_factory=list, description="Track numbers to exclude before cooking")
+    ignore_users: list[str] = Field(
+        default_factory=list,
+        description="Discord IDs or names to exclude, spelled as the recording page shows them",
+    )
+    ignore_bots: bool = Field(
+        default=True, description="Exclude accounts Discord marks as bots (music bots, soundboards)"
+    )
 
     # A self-hosted Craig usually sits behind an internal CA or a self-signed cert.
     # Prefer pointing at the CA bundle; verify_tls=false is the blunt escape hatch.
