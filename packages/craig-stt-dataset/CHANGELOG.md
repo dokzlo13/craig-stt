@@ -9,6 +9,20 @@ Two version lines:
 - **Dataset schema** is a plain integer, bumped only for a breaking change to the
   bytes on disk. It outlives any package release.
 
+## 1.1.0 — dataset schema version 1
+
+Additive. Reader impact: none required. Consumers that render a speaker list should
+note that a track may now be present and `skipped` because it was deliberately
+excluded — a music bot, most often — rather than because it held no speech.
+
+- `TrackStats.filename` is now optional and may be `""`: a track excluded before the
+  export was cooked never existed on disk, and there is no filename to report. Every
+  transcribed track still carries one.
+- `Provenance` gains `ignore_bots`, `ignore_users` and `ignored_tracks`, recording
+  what the run was asked to exclude. Absent on datasets produced before this release.
+- `TrackStats.skip_reason` now also carries exclusion reasons (`ignored: …`) alongside
+  the existing no-speech ones. It has always been free text; do not parse it.
+
 ## 1.0.0 — dataset schema version 1
 
 First release. Reader impact: none, it is the baseline.

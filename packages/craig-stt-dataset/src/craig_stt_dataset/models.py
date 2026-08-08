@@ -94,7 +94,9 @@ class SpeechRegion(DatasetModel):
 
 class TrackStats(DatasetModel):
     track: int
-    filename: str
+    filename: str = Field(
+        default="", description="Empty when the track was excluded before the export and never reached disk"
+    )
     user_id: str | None = None
     username: str | None = None
     source_duration_s: float | None = None
@@ -148,6 +150,12 @@ class Provenance(DatasetModel):
     craig_format: str | None = None
     craig_container: str | None = None
     dynaudnorm: bool | None = None
+    # Exclusion. The excluded participants themselves appear in ``tracks`` with
+    # ``skipped=True``; these record what the run was *asked* to exclude, which is what
+    # you need to reproduce it.
+    ignore_bots: bool | None = None
+    ignore_users: list[str] | None = Field(default=None, description="Configured names or IDs to exclude")
+    ignored_tracks: list[int] | None = Field(default=None, description="Track numbers actually excluded")
     # Audio preparation. Two subsystems: decode filters are baked into the cached PCM,
     # read transforms are applied on load and leave the file untouched.
     sample_rate: int
