@@ -15,7 +15,7 @@ import typer
 from craig_stt_dataset.errors import DatasetError
 from rich.table import Table
 
-from . import __version__
+from . import __version__, report
 from .config import FORMAT_NOTES, Settings, load_settings, nest_overrides
 from .console import STDOUT as console
 from .craig import CraigClient, RecordingSource, parse_source
@@ -84,6 +84,10 @@ def main(
         typer.Option("--version", callback=_version_callback, is_eager=True, help="Show version and exit"),
     ] = None,
 ) -> None:
+    # Reset before the subcommand runs: the flag lives on the subcommand, and a stale
+    # True from a previous invocation in the same process would silently swallow the
+    # next command's human output.
+    report.use_json(False)
     ctx.obj = Context(
         config,
         {
@@ -145,8 +149,20 @@ def transcribe(
     force: Annotated[bool, typer.Option("--force", help="Redo extraction, decoding and transcription")] = False,
     recook: Annotated[bool, typer.Option("--recook", help="Ask Craig for a fresh export even if one exists")] = False,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Prepare and run VAD, then stop before the GPU")] = False,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Describe the written dataset as one JSON object on stdout")
+    ] = False,
 ) -> None:
     """Fetch a recording and produce segments.jsonl + meta.json."""
+    report.use_json(json_output)
+    if dry_run and json_output:
+        # --json reports what was persisted, and a dry run persists nothing. Emitting
+        # an object with no digest and no status would describe a dataset that is not
+        # there; refusing says so in the one shape the caller can read.
+        raise ConfigError(
+            "--json describes a dataset that was written, and --dry-run writes none. "
+            "Drop one of the two: --dry-run for the human report, --json for the machine one."
+        )
     if out_dir is not None:
         # Checked here rather than deep in the pipeline: the guard used to fire only
         # after acquire(), so a user passing -o cooked and downloaded the whole export
@@ -193,7 +209,10 @@ def transcribe(
     finally:
         reporter.close()
 
-    _print_summary(result)
+    if json_output:
+        report.emit(report.describe_dataset(result.layout.output))
+    else:
+        _print_summary(result)
 
 
 # ==================================================================== info
@@ -569,14 +588,26 @@ def _print_summary(result: Any) -> None:  # PipelineResult, imported lazily
 
 
 def run() -> None:
-    """Entry point wrapper that turns expected failures into one clean line."""
+    """Entry point wrapper that turns expected failures into one clean line.
+
+    Under ``--json`` the same failures become the same one object a success would
+    be, because a caller that has to distinguish "no output" from "output I could
+    not parse" is back to scraping the terminal.
+    """
+    interrupted = "interrupted; finished tracks are cached, re-run to continue"
     try:
         app()
     except (CraigSttError, DatasetError) as exc:
-        console.print(f"[red]error:[/red] {exc}")
+        if report.json_enabled():
+            report.emit_error(exc)
+        else:
+            console.print(f"[red]error:[/red] {exc}")
         raise SystemExit(1) from exc
-    except KeyboardInterrupt:
-        console.print("[yellow]interrupted[/yellow] (finished tracks are cached; re-run to continue)")
+    except KeyboardInterrupt as exc:
+        if report.json_enabled():
+            report.emit_error(exc, interrupted)
+        else:
+            console.print("[yellow]interrupted[/yellow] (finished tracks are cached; re-run to continue)")
         raise SystemExit(130) from None
     finally:
         close_logs()

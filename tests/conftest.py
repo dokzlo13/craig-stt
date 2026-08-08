@@ -126,6 +126,18 @@ def isolate_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     Settings.model_config["toml_file"] = ()
 
 
+@pytest.fixture(autouse=True)
+def reset_json_output() -> None:
+    """``--json`` is process-global, so a test that sets it must not silence the next.
+
+    The CLI resets the flag in its callback, but a test driving ``run()`` or the
+    reporting module directly never passes through it.
+    """
+    from craig_stt import report
+
+    report.use_json(False)
+
+
 @pytest.fixture
 def make_archive(tmp_path: Path) -> Callable[..., Path]:
     """Build a Craig-shaped zip: numbered per-user tracks plus info.txt and raw.dat."""

@@ -114,6 +114,39 @@ craig-stt --log-format json --log-file run.jsonl transcribe <source>
 Without `--log-file`, log lines are written through the same console as the progress
 bar so the two cannot interleave.
 
+### Machine-readable output
+
+`transcribe --json` replaces the summary table with exactly one JSON object on stdout
+and nothing else. Logs and the progress bar are on stderr either way, so the stream
+can be piped straight into another program:
+
+```bash
+craig-stt transcribe <source> --json | jq -r .segments_digest
+```
+
+```json
+{"recording_id": "<id>", "dataset_dir": "/abs/path/to/<id>", "status": "complete",
+ "segments_digest": "<sha256>", "schema_version": 1,
+ "counts": {"tracks": 4, "tracks_transcribed": 3, "segments": 812, "words": 9134,
+            "speech_s": 4210.5, "audio_s": 32000.0,
+            "overlapping_segments": 41, "bleed_suspect_segments": 3},
+ "tracks": [{"track": 1, "username": "alice", "user_id": "<snowflake>",
+             "transcribed": true, "skipped": false,
+             "skip_category": null, "skip_reason": null}],
+ "provenance_summary": {"model": "large-v3", "language": "ru", "task": "transcribe",
+                        "compute_type": "float16", "wall_s": 1830.4, "rtf_speech": 2.3}}
+```
+
+Every value is read back out of the dataset that was written rather than reported
+from the run, so a fully cached re-run — which recomputes nothing — describes exactly
+what the first one did. `status` and `segments_digest` come from the manifest, and
+`skip_category` is `"ignored"`, `"failed"` or `null` (see
+[Leaving participants out](#leaving-participants-out)).
+
+A failure prints `{"error": {"type": ..., "message": ...}}` and exits non-zero, so a
+caller never has to tell "no output" from "output I could not parse". `--json` and
+`--dry-run` are refused together: a dry run writes no dataset to describe.
+
 ## Output
 
 ```
