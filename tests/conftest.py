@@ -41,6 +41,27 @@ SPEAKERS = [
     (3, "carol", "200000000000000003"),
 ]
 
+#: A music bot: Craig records it on its own track like any other participant, which is
+#: the reason exclusion exists at all. Bots keep a discriminator, unlike modern users.
+BOT = (4, "Jukebox", "200000000000000009")
+BOT_DISCRIMINATOR = "4242"
+
+
+def make_user(
+    track: int, nickname: str, user_id: str, *, bot: bool = False, discriminator: str = "0"
+) -> dict[str, Any]:
+    """One entry of the ``users`` list as ferret returns it."""
+    return {
+        "id": user_id,
+        "username": nickname,
+        "discriminator": discriminator,
+        "globalName": nickname.title(),
+        "bot": bot,
+        "unknown": False,
+        "track": track,
+    }
+
+
 #: Every field ``Provenance`` requires. A partial one produces a meta.json the
 #: pipeline would never write, which the reader rightly refuses.
 PROVENANCE = {
@@ -173,18 +194,7 @@ def recording_payload() -> dict[str, Any]:
             },
             "features": ["mix", "auto"],
         },
-        "users": [
-            {
-                "id": user_id,
-                "username": nickname,
-                "discriminator": "0",
-                "globalName": nickname.title(),
-                "bot": False,
-                "unknown": False,
-                "track": track,
-            }
-            for track, nickname, user_id in SPEAKERS
-        ],
+        "users": [make_user(track, nickname, user_id) for track, nickname, user_id in SPEAKERS],
         "duration": 240.0,
         "live": False,
     }
