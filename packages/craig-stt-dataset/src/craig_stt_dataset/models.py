@@ -20,11 +20,26 @@ through an older consumer.
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
 #: On-disk format version. Bumped only for breaking changes; see the module docstring.
 SCHEMA_VERSION = 1
+
+#: Why a track carries no transcript, as a value rather than a sentence.
+#:
+#: ``ignored`` — the run deliberately did not transcribe it: excluded by
+#: configuration, or holding less speech than the configured floor. Nothing went
+#: wrong and nothing is missing that was asked for.
+#:
+#: ``failed`` — the run tried and could not: the track did not decode. The
+#: transcript is incomplete, and the speaker is lost rather than left out.
+#:
+#: The pair is exhaustive by construction — a skip is either a decision or a
+#: failure — which is why this is a closed set. Widening it later is a breaking
+#: change and needs a schema bump like any other retype.
+SkipCategory = Literal["ignored", "failed"]
 
 
 class DatasetModel(BaseModel):
@@ -109,7 +124,16 @@ class TrackStats(DatasetModel):
     segments: int = 0
     words: int = 0
     skipped: bool = False
-    skip_reason: str | None = None
+    skip_category: SkipCategory | None = Field(
+        default=None,
+        description=(
+            "Structured counterpart to skip_reason. None when the track was not skipped, "
+            "and on datasets written before this field existed"
+        ),
+    )
+    skip_reason: str | None = Field(
+        default=None, description="Human-readable detail for a skip. Free text: display it, never parse it"
+    )
 
 
 class RecordingMeta(DatasetModel):

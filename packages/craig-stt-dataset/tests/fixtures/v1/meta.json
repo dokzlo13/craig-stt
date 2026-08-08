@@ -66,10 +66,24 @@
       "words": 0,
       "skipped": true,
       "skip_reason": "no speech detected"
+    },
+    {
+      "track": 4,
+      "filename": "",
+      "user_id": "200000000000000009",
+      "username": "jukebox",
+      "speech_s": 0.0,
+      "speech_ratio": 0.0,
+      "speech_regions": 0,
+      "segments": 0,
+      "words": 0,
+      "skipped": true,
+      "skip_category": "ignored",
+      "skip_reason": "ignored: bot account"
     }
   ],
   "counts": {
-    "tracks": 3,
+    "tracks": 4,
     "tracks_transcribed": 2,
     "segments": 4,
     "words": 8,
@@ -83,6 +97,10 @@
     "python_version": "3.13.0",
     "craig_format": "flac",
     "craig_container": "zip",
+    "ignore_bots": true,
+    "ignored_tracks": [
+      4
+    ],
     "sample_rate": 16000,
     "decode_filters": [
       "highpass"

@@ -9,6 +9,20 @@ Two version lines:
 - **Dataset schema** is a plain integer, bumped only for a breaking change to the
   bytes on disk. It outlives any package release.
 
+## 1.2.0 — dataset schema version 1
+
+Additive. Reader impact: none required. A consumer that needs to tell a deliberate
+omission from a lost speaker should switch from reading `skip_reason` to branching on
+`skip_category`; `skip_reason` stays, as free text for display.
+
+- `TrackStats.skip_category` — `"ignored" | "failed" | None`. `"ignored"` when the run
+  deliberately did not transcribe the track (excluded by configuration, or less speech
+  than the configured floor); `"failed"` when the track did not decode and the speaker
+  is lost rather than left out; `None` when the track was not skipped, and on every
+  dataset written before this release. Exported as `SkipCategory`.
+- The set is closed: a value outside it does not validate. A third category is a
+  breaking change and would need a schema bump like any other retype.
+
 ## 1.1.0 — dataset schema version 1
 
 Additive. Reader impact: none required. Consumers that render a speaker list should

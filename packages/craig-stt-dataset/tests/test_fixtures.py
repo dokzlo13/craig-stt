@@ -53,7 +53,7 @@ def test_fixture_migrates_to_the_current_models(version: int) -> None:
 
     assert len(segments) == 4
     assert [segment.i for segment in segments] == [0, 1, 2, 3]
-    assert ds.meta.counts.tracks == 3
+    assert ds.meta.counts.tracks == 4
     assert ds.meta.recording.notes[0].text == "scene one"
 
 
@@ -94,7 +94,22 @@ def test_fixture_exercises_the_awkward_fields(version: int) -> None:
     assert segments[0].words is not None and segments[0].words[0].w == " first"
     assert segments[2].overlap == [1]
     assert segments[3].bleed is not None and segments[3].bleed.suspect is True
-    assert [speaker.skipped for speaker in ds.speakers()] == [False, False, True]
+    assert [speaker.skipped for speaker in ds.speakers()] == [False, False, True, True]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_fixture_carries_a_skip_category_and_a_track_without_one(version: int) -> None:
+    """Absent is a state of its own: skipped before the field existed reads as None.
+
+    Both halves matter. A consumer that branches on the category has to handle the
+    older datasets that carry only the sentence, and every fixture is one of those
+    until a track is written with the field.
+    """
+    tracks = {track.track: track for track in open_dataset(fixture_dir(version)).meta.tracks}
+
+    assert tracks[3].skipped is True and tracks[3].skip_category is None
+    assert tracks[4].skipped is True and tracks[4].skip_category == "ignored"
+    assert tracks[1].skipped is False and tracks[1].skip_category is None
 
 
 @pytest.mark.parametrize("version", VERSIONS)

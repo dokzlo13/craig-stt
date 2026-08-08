@@ -6,7 +6,7 @@
       "overlapping_segments": 1,
       "segments": 4,
       "speech_s": 6.0,
-      "tracks": 3,
+      "tracks": 4,
       "tracks_transcribed": 2,
       "words": 8
     },
@@ -26,6 +26,10 @@
       "device_index": 0,
       "engine": "faster-whisper",
       "finished_at": "2020-01-02T04:00:30Z",
+      "ignore_bots": true,
+      "ignored_tracks": [
+        4
+      ],
       "language": "xx",
       "model": "test-model",
       "normalize": "percentile",
@@ -114,6 +118,21 @@
         "track": 3,
         "user_id": "200000000000000003",
         "username": "carol",
+        "words": 0
+      },
+      {
+        "filename": "",
+        "gain_db": 0.0,
+        "segments": 0,
+        "skip_category": "ignored",
+        "skip_reason": "ignored: bot account",
+        "skipped": true,
+        "speech_ratio": 0.0,
+        "speech_regions": 0,
+        "speech_s": 0.0,
+        "track": 4,
+        "user_id": "200000000000000009",
+        "username": "jukebox",
         "words": 0
       }
     ]

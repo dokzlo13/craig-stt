@@ -13,8 +13,8 @@
       "role": "meta",
       "path": "meta.json",
       "media_type": "application/json",
-      "sha256": "2c27848a72dfbd157f55c6b02b51b463eb4de4c89c6deda851aee7c5cdc8acc4",
-      "bytes": 2745,
+      "sha256": "34d6680bd0b28de69d58c5e7b8b05ed9e8bc8689bcc5e64c389d1411e281c948",
+      "bytes": 3147,
       "prunable": false,
       "pruned": false
     },
