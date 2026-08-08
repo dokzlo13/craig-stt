@@ -15,7 +15,7 @@ from .ffmpeg import decode_to_pcm, ffmpeg_version, probe_duration
 from .filters import DECODE_FILTERS, DecodeFilter, build_filter_expression, describe_decode_filters
 from .pcm import PcmTrack
 from .transforms import READ_TRANSFORMS, Gain, ReadChain, ReadTransform, describe_read_transforms, fit_read_chain
-from .vad import detect_speech, total_speech_s
+from .vad import detect_speech, preload_vad, total_speech_s
 
 __all__ = [
     "DECODE_FILTERS",
@@ -32,6 +32,7 @@ __all__ = [
     "detect_speech",
     "ffmpeg_version",
     "fit_read_chain",
+    "preload_vad",
     "probe_duration",
     "total_speech_s",
 ]

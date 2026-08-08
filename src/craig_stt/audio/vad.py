@@ -27,6 +27,19 @@ log = get_logger(__name__)
 SUPPORTED_SAMPLE_RATE = 16000
 
 
+def preload_vad() -> None:
+    """Import the VAD stack before a live progress display opens.
+
+    onnxruntime writes a device-discovery warning straight to stderr while it is being
+    imported — under WSL there is no ``/sys/class/drm/card0`` to read. It cannot be
+    silenced: the message is emitted before any logger severity is readable, and none
+    of ORT's environment variables reach it. Pulling the import forward is all that is
+    left, and it keeps the line above the progress bar rather than through it — the
+    same reason every other writer goes through :mod:`craig_stt.console`.
+    """
+    import faster_whisper.vad  # noqa: F401
+
+
 def detect_speech(samples: np.ndarray, *, sample_rate: int, options: dict[str, Any]) -> list[tuple[float, float]]:
     """Return speech regions as ``(start_s, end_s)`` pairs.
 
