@@ -296,6 +296,42 @@ A live recording also never reuses a completed cook job, since that job describe
 that has been superseded. `meta.json` records `live_at_capture` so consumers know the
 transcript may be truncated.
 
+## Leaving participants out
+
+Not everything in a voice channel is a speaker. A music bot is recorded on its own
+track like anybody else, and cooking, downloading and transcribing it costs a full
+track's worth of work to produce transcribed music.
+
+```toml
+[craig]
+ignore_bots = true                              # the default
+ignore_users = ["Jukebox#4242", "10000000000000042"]
+```
+
+```bash
+craig-stt info <url>                            # shows what would be excluded, cooks nothing
+craig-stt transcribe <url> --ignore-user "Jukebox"
+craig-stt transcribe <url> --no-ignore-bots
+```
+
+A pattern matches a participant's Discord ID, username, global name, or
+`username#discriminator`, case-insensitively — any of the spellings the recording page
+might show. Track numbers are assigned per recording by join order, so `ignore_tracks`
+is still there but only sensibly names a track within one session.
+
+Where the exclusion happens depends on the source. Cooking a fresh export sends
+`ignoreTracks`, so the Craig node never encodes those tracks and nothing downloads
+them. A local archive, a `/dl` URL, or a completed cook job being reused all arrive
+carrying every track, so they are filtered on the way in instead — before decoding,
+VAD or the GPU. Re-cooking happens only when a completed export is missing a track this
+run wants, since nothing local can bring that one back.
+
+An excluded participant is recorded in `meta.json` as a track with `skipped: true` and
+a reason, so a consumer can tell a deliberate omission from a lost participant. A
+pattern that matches nobody warns and prints the roster rather than failing: a
+configured list is shared across sessions, and a participant not being in this one is
+normal.
+
 ## Notes on Craig
 
 Findings from reading Craig's `next` branch. They are constraints, not choices, and they

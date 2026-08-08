@@ -30,7 +30,20 @@ format = "flac"
 container = "zip"
 # Leave off: we normalise locally, where the gain is recorded per track.
 dynaudnorm = false
-# Track numbers to exclude before cooking (saves time on the Craig node).
+# Who not to record. Excluded participants are dropped before cooking where possible,
+# so the Craig node never encodes them and nothing downloads them; a local archive or a
+# reused export is filtered on the way in instead. They still appear in meta.json as
+# skipped tracks, so a consumer can tell an exclusion from a missing participant.
+#
+# A music bot playing into the voice channel is recorded on its own track like anyone
+# else, which is what this is for.
+ignore_bots = true
+# Names or Discord IDs, spelled as the recording page shows them. A name may carry the
+# discriminator (`Jukebox#4242`) or not; matching is case-insensitive. `craig-stt info`
+# shows what a list would exclude without cooking anything.
+ignore_users = []
+# Track numbers, if you would rather name the track than the person. These are assigned
+# per recording by join order, so they change between sessions.
 ignore_tracks = []
 
 # A self-hosted Craig usually has a private or self-signed certificate. Trusting your
