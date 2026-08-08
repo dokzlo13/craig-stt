@@ -19,7 +19,7 @@ from . import __version__, report
 from .config import FORMAT_NOTES, Settings, load_settings, nest_overrides
 from .console import STDOUT as console
 from .craig import CraigClient, RecordingSource, parse_source
-from .errors import ConfigError, CraigSttError
+from .errors import ConfigError, CraigSttError, SourceError
 from .logging import close as close_logs
 from .logging import configure, get_logger
 from .paths import dir_size, expand, hf_dir, model_dir, pin_library_caches
@@ -237,8 +237,12 @@ def info(
     ca_bundle: Annotated[
         Path | None, typer.Option(help="PEM bundle for an internal CA; preferred over --insecure")
     ] = None,
+    json_output: Annotated[
+        bool, typer.Option("--json", help="Describe the recording as one JSON object on stdout")
+    ] = False,
 ) -> None:
     """Show what a recording contains. Never cooks and never downloads."""
+    report.use_json(json_output)
     context: Context = ctx.obj
     context.overrides.update(
         {
@@ -251,11 +255,17 @@ def info(
     )
     settings = context.settings
 
+    def refuse(message: str) -> Exception:
+        # Typer's own usage error is what a person expects, exit code and all. A caller
+        # reading stdout expects an object, and one branch of the same refusal cannot
+        # be a click banner on stderr.
+        return SourceError(message) if json_output else typer.BadParameter(message)
+
     parsed = parse_source(source, default_base_url=settings.craig.base_url, default_key=settings.craig.key)
     if not isinstance(parsed, RecordingSource):
-        raise typer.BadParameter("info needs a /rec URL or a recording ID")
+        raise refuse("info needs a /rec URL or a recording ID")
     if not parsed.key:
-        raise typer.BadParameter("a recording key is required")
+        raise refuse("a recording key is required")
 
     with CraigClient(
         parsed.base_url,
@@ -266,6 +276,19 @@ def info(
     ) as client:
         recording = client.get_recording(parsed.recording_id)
         job = client.get_job(parsed.recording_id)
+
+    # Resolving the exclusion here is the cheap way to check an ignore list: getting it
+    # wrong is otherwise only visible after a multi-hour cook.
+    roster = build_roster(api=recording)
+    decision = resolve_ignored(
+        roster,
+        settings.craig.ignore_users,
+        ignore_bots=settings.craig.ignore_bots,
+        ignore_tracks=settings.craig.ignore_tracks,
+    )
+    if json_output:
+        report.emit(report.describe_recording(parsed.recording_id, recording, roster, decision, job))
+        return
 
     rec = recording.recording
     table = Table(title=f"Recording {parsed.recording_id}", show_header=False, box=None)
@@ -281,15 +304,6 @@ def info(
         table.add_row("Latest job", f"{job.status} ({job.options.format or '?'}) {job.output_file_name or ''}".strip())
     console.print(table)
 
-    # Resolving the exclusion here is the cheap way to check an ignore list: getting it
-    # wrong is otherwise only visible after a multi-hour cook.
-    roster = build_roster(api=recording)
-    decision = resolve_ignored(
-        roster,
-        settings.craig.ignore_users,
-        ignore_bots=settings.craig.ignore_bots,
-        ignore_tracks=settings.craig.ignore_tracks,
-    )
     users = Table("Track", "User", "ID", "Excluded", title="Tracks")
     for participant in roster:
         users.add_row(
@@ -594,7 +608,6 @@ def run() -> None:
     be, because a caller that has to distinguish "no output" from "output I could
     not parse" is back to scraping the terminal.
     """
-    interrupted = "interrupted; finished tracks are cached, re-run to continue"
     try:
         app()
     except (CraigSttError, DatasetError) as exc:
@@ -605,7 +618,7 @@ def run() -> None:
         raise SystemExit(1) from exc
     except KeyboardInterrupt as exc:
         if report.json_enabled():
-            report.emit_error(exc, interrupted)
+            report.emit_error(exc, "interrupted; finished tracks are cached, re-run to continue")
         else:
             console.print("[yellow]interrupted[/yellow] (finished tracks are cached; re-run to continue)")
         raise SystemExit(130) from None

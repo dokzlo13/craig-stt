@@ -13,13 +13,28 @@ import json
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from typer.testing import CliRunner
 
 from craig_stt import report
 from craig_stt.cli import app
-from craig_stt.errors import AudioError
-from tests.conftest import CHANNEL, GUILD, PROVENANCE, RECORDING_ID, REQUESTER, SPEAKERS
+from craig_stt.errors import AudioError, SourceError
+from tests.conftest import (
+    BOT,
+    BOT_DISCRIMINATOR,
+    CHANNEL,
+    CHANNEL_ID,
+    GUILD,
+    GUILD_ID,
+    HOST,
+    KEY,
+    PROVENANCE,
+    RECORDING_ID,
+    REQUESTER,
+    SPEAKERS,
+    make_user,
+)
 
 runner = CliRunner()
 
@@ -223,6 +238,98 @@ def test_the_same_dataset_describes_identically_however_it_was_reached(transcrib
     assert runner.invoke(app, ["transcribe", SOURCE, "--json"]).stdout == first
 
 
+# ------------------------------------------------------------------------- info
+
+
+@pytest.fixture
+def craig_api(monkeypatch, recording_payload, job_payload) -> None:
+    """A Craig that answers, over MockTransport: no socket, no cook, no download."""
+    from craig_stt import cli
+    from craig_stt.craig import CraigClient
+
+    recording_payload["users"].append(make_user(*BOT, bot=True, discriminator=BOT_DISCRIMINATOR))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/job"):
+            return httpx.Response(200, json=job_payload)
+        return httpx.Response(200, json=recording_payload)
+
+    monkeypatch.setattr(
+        cli, "CraigClient", lambda *args, **kwargs: CraigClient(HOST, KEY, transport=httpx.MockTransport(handler))
+    )
+
+
+def test_info_json_writes_one_object_and_nothing_else(craig_api) -> None:
+    result = runner.invoke(app, ["info", SOURCE, "--json"])
+
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["recording_id"] == "EXAMPLEREC01"
+
+
+def test_info_json_carries_what_the_table_shows(craig_api) -> None:
+    payload = json.loads(runner.invoke(app, ["info", SOURCE, "--json"]).stdout)
+
+    assert payload["guild"] == GUILD
+    assert payload["guild_id"] == GUILD_ID
+    assert payload["channel"] == CHANNEL
+    assert payload["channel_id"] == CHANNEL_ID
+    assert payload["requester"] == REQUESTER
+    assert payload["start_time"] == "2020-01-02T03:04:05.000Z"
+    assert payload["duration_s"] == 240.0
+    assert payload["live"] is False
+    assert payload["job"]["status"] == "complete"
+
+
+def test_info_json_lists_the_roster_with_the_bot_flag(craig_api) -> None:
+    payload = json.loads(runner.invoke(app, ["info", SOURCE, "--json"]).stdout)
+
+    by_track = {entry["track"]: entry for entry in payload["tracks"]}
+    assert by_track[SPEAKERS[0][0]]["username"] == SPEAKERS[0][1]
+    assert by_track[SPEAKERS[0][0]]["user_id"] == SPEAKERS[0][2]
+    assert by_track[SPEAKERS[0][0]]["bot"] is False
+    assert by_track[BOT[0]]["bot"] is True
+    assert by_track[BOT[0]]["display"] == f"{BOT[1]}#{BOT_DISCRIMINATOR}"
+
+
+def test_info_json_says_who_the_current_config_would_exclude(craig_api) -> None:
+    """The whole point of running info first: the ignore list, before a 3 h cook."""
+    payload = json.loads(runner.invoke(app, ["info", SOURCE, "--json", "--ignore-bots"]).stdout)
+
+    by_track = {entry["track"]: entry for entry in payload["tracks"]}
+    assert by_track[BOT[0]]["excluded"] is True
+    assert by_track[BOT[0]]["exclude_reason"] == "ignored: bot account"
+    assert by_track[SPEAKERS[0][0]]["excluded"] is False
+    assert by_track[SPEAKERS[0][0]]["exclude_reason"] is None
+
+
+def test_info_json_reports_a_pattern_that_matches_nobody(craig_api) -> None:
+    """A misspelt name is normal — a shared ignore list outlives one recording."""
+    payload = json.loads(
+        runner.invoke(app, ["info", SOURCE, "--json", "--no-ignore-bots", "--ignore-user", "nobody"]).stdout
+    )
+
+    assert payload["unmatched_ignore_patterns"] == ["nobody"]
+    assert all(entry["excluded"] is False for entry in payload["tracks"])
+
+
+def test_info_json_costs_only_the_tracks_that_would_be_cooked(craig_api) -> None:
+    payload = json.loads(runner.invoke(app, ["info", SOURCE, "--json", "--ignore-bots"]).stdout)
+
+    assert payload["cost_estimate"] == {
+        "duration_h": round(240.0 / 3600, 4),
+        "tracks": len(SPEAKERS),
+        "track_hours": round(240.0 * len(SPEAKERS) / 3600, 4),
+    }
+
+
+def test_info_json_replaces_the_tables_rather_than_joining_them(craig_api) -> None:
+    plain = runner.invoke(app, ["info", SOURCE])
+    machine = runner.invoke(app, ["info", SOURCE, "--json"])
+
+    assert "Recording" in plain.stdout and "Track" in plain.stdout
+    assert json.loads(machine.stdout)
+
+
 # --------------------------------------------------------------------- refusals
 
 
@@ -270,6 +377,18 @@ def test_an_interrupt_is_reported_as_one_json_object(monkeypatch, capsys) -> Non
 
     assert caught.value.code == 130
     assert json.loads(capsys.readouterr().out)["error"]["type"] == "KeyboardInterrupt"
+
+
+def test_a_source_info_cannot_use_is_an_object_under_the_flag_and_a_usage_error_without_it() -> None:
+    """One refusal cannot be a click banner on stderr for one of its two callers."""
+    download_url = "https://craig.example.com/dl/job00000000000000000000000001.flac.zip"
+    machine = runner.invoke(app, ["info", download_url, "--json"])
+    human = runner.invoke(app, ["info", download_url])
+
+    # Click prints a usage banner on stderr and exits 2, which is right for a person
+    # and unreadable for a caller expecting one object; run() turns the other into it.
+    assert human.exit_code == 2 and "/rec URL" in human.stderr
+    assert isinstance(machine.exception, SourceError) and machine.stdout == ""
 
 
 def test_a_failure_stays_a_human_line_without_the_flag(monkeypatch, capsys) -> None:

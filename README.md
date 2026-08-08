@@ -147,6 +147,27 @@ A failure prints `{"error": {"type": ..., "message": ...}}` and exits non-zero, 
 caller never has to tell "no output" from "output I could not parse". `--json` and
 `--dry-run` are refused together: a dry run writes no dataset to describe.
 
+`info --json` does the same for the pre-flight check, so a caller can decide whether
+a recording is worth cooking without parsing a table:
+
+```json
+{"recording_id": "<id>", "guild": "…", "guild_id": "…", "channel": "…",
+ "channel_id": "…", "requester": "…", "requester_id": "…",
+ "start_time": "2020-01-02T03:04:05.000Z", "duration_s": 9000.0, "live": false,
+ "features": ["mix"], "job": {"id": "…", "status": "complete", "format": "flac",
+                              "output_file_name": "….flac.zip"},
+ "tracks": [{"track": 4, "user_id": "<snowflake>", "username": "jukebox",
+             "display": "jukebox#4242", "bot": true, "excluded": true,
+             "exclude_reason": "ignored: bot account"}],
+ "unmatched_ignore_patterns": [],
+ "cost_estimate": {"duration_h": 2.5, "tracks": 3, "track_hours": 7.5}}
+```
+
+`excluded` is what the *current* configuration would leave out, resolved by the same
+matching the run itself uses — which is the whole reason to run `info` before a
+multi-hour cook. `job` and `cost_estimate` are `null` when there is no cook job and no
+known duration.
+
 ## Output
 
 ```
