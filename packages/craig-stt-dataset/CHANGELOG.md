@@ -22,6 +22,10 @@ omission from a lost speaker should switch from reading `skip_reason` to branchi
   dataset written before this release. Exported as `SkipCategory`.
 - The set is closed: a value outside it does not validate. A third category is a
   breaking change and would need a schema bump like any other retype.
+- A track that would not decode is now recorded in `tracks` with `skipped: true` and
+  `skip_category: "failed"` instead of being left out of `meta.json` entirely, so a
+  lost speaker is visible at all. It counts towards `counts.tracks`, as excluded
+  tracks already did, and never towards `counts.tracks_transcribed`.
 
 ## 1.1.0 — dataset schema version 1
 

@@ -7,7 +7,6 @@ pinned here rather than left to manual testing.
 
 from __future__ import annotations
 
-import numpy as np
 import pytest
 from craig_stt_dataset.manifest import manifest_path, read_manifest, sha256_file
 from craig_stt_dataset.models import Provenance, RecordingMeta, Segment, TranscriptMeta
@@ -16,23 +15,7 @@ from craig_stt.archive import extract_archive
 from craig_stt.audio.ffmpeg import decode_to_pcm
 from craig_stt.craig.types import ACTIVE_STATUSES, TERMINAL_STATUSES, Job
 from craig_stt.pipeline import _full_coverage_clips
-
-
-def wav_bytes(seconds: float = 1.0, rate: int = 16000, freq: float = 220.0) -> bytes:
-    """A tiny real WAV, so ffmpeg has something decodable to work on."""
-    import io
-    import wave
-
-    t = np.arange(int(rate * seconds)) / rate
-    samples = (np.sin(2 * np.pi * freq * t) * 8000).astype(np.int16)
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(rate)
-        w.writeframes(samples.tobytes())
-    return buffer.getvalue()
-
+from tests.conftest import wav_bytes
 
 # ------------------------------------------------------- decode recipe freshness
 

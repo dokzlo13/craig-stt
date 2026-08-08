@@ -153,6 +153,22 @@ def make_archive(tmp_path: Path) -> Callable[..., Path]:
     return build
 
 
+def wav_bytes(seconds: float = 1.0, rate: int = 16000, freq: float = 220.0) -> bytes:
+    """A tiny real WAV, so ffmpeg has something decodable to work on."""
+    import io
+    import wave
+
+    t = np.arange(int(rate * seconds)) / rate
+    samples = (np.sin(2 * np.pi * freq * t) * 8000).astype(np.int16)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(samples.tobytes())
+    return buffer.getvalue()
+
+
 @pytest.fixture
 def make_pcm(tmp_path: Path) -> Callable[..., Path]:
     """Write a headerless int16 PCM track."""

@@ -152,6 +152,16 @@ def test_an_excluded_track_is_recorded_as_skipped(tmp_path, acquired, layout):
     assert meta.counts.tracks_transcribed == 0
 
 
+def test_an_excluded_track_is_categorised_as_ignored(tmp_path, acquired, layout):
+    """Configuration left it out, so nothing about this recording went wrong."""
+    pipeline = Pipeline(settings_for(tmp_path, ignore_users=[BOT[1]]))
+    prepared_tracks(pipeline, acquired, layout)
+
+    meta = pipeline._build_meta(acquired, [], [], started=_now(), wall_s=1.0)
+
+    assert next(track for track in meta.tracks if track.track == BOT[0]).skip_category == "ignored"
+
+
 def test_provenance_records_what_the_run_was_asked_to_exclude(tmp_path, acquired, layout):
     pipeline = Pipeline(settings_for(tmp_path, ignore_users=[BOT[1]], ignore_bots=False))
     prepared_tracks(pipeline, acquired, layout)

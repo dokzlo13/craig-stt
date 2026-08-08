@@ -32,6 +32,7 @@ from craig_stt_dataset.models import (
     Provenance,
     RecordingMeta,
     Segment,
+    SkipCategory,
     SpeechRegion,
     TrackStats,
     TranscriptMeta,
@@ -93,6 +94,26 @@ class Acquired:
     #: the roster the archive actually contains and replaces this with the union, because
     #: a reused cook job may predate the exclusion and a local archive never saw one.
     ignored: list[IgnoredTrack] = field(default_factory=list)
+    #: Tracks that would not decode. Filled by ``prepare``; recorded in ``meta.json``
+    #: rather than dropped, so a lost speaker is visible instead of simply absent.
+    failed: list[FailedTrack] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class FailedTrack:
+    """A track the pipeline could not decode.
+
+    The counterpart of :class:`craig_stt.roster.IgnoredTrack`, and kept for the same
+    reason: a consumer seeing tracks 1..3 and 5 has no way to tell a participant who
+    was deliberately left out from one whose audio was lost. Both are reported as
+    skipped, and ``skip_category`` says which.
+    """
+
+    track: int
+    reason: str
+    filename: str
+    user_id: str | None = None
+    username: str | None = None
 
 
 @dataclass(slots=True)
@@ -108,6 +129,7 @@ class PreparedTrack:
     regions: list[tuple[float, float]] = field(default_factory=list)
     speech_s: float = 0.0
     skipped: bool = False
+    skip_category: SkipCategory | None = None
     skip_reason: str | None = None
 
 
@@ -576,26 +598,36 @@ class Pipeline:
                 measured_dbfs=getattr(gain_transform, "measured_dbfs", None),
             )
 
-        def prepare_or_skip(track_file: TrackFile) -> PreparedTrack | None:
+        def prepare_or_skip(track_file: TrackFile) -> PreparedTrack | FailedTrack:
             # A partial cook or interrupted unzip can leave one member unreadable. Losing
             # five good tracks along with it is worse than transcribing what did decode.
             try:
                 return prepare_one(track_file)
             except AudioError as exc:
                 log.error("skipping track: could not decode it", track=track_file.track, error=str(exc))
-                return None
+                identity = identities.get(track_file.track, (track_file.username, None))
+                return FailedTrack(
+                    track=track_file.track,
+                    reason=f"could not decode the track: {exc}",
+                    filename=track_file.path.name,
+                    user_id=identity[1],
+                    username=identity[0] or track_file.username,
+                )
 
+        failed: list[FailedTrack] = []
         try:
             with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="decode") as pool:
                 prepared = []
                 for result in pool.map(prepare_or_skip, tracks):
-                    if result is None:
+                    if isinstance(result, FailedTrack):
+                        failed.append(result)
                         continue
                     prepared.append(result)
                     self.reporter.advance(1, f"decoded track {result.track}")
         finally:
             self.reporter.end_stage()
 
+        acquired.failed = sorted(failed, key=lambda f: f.track)
         if not prepared:
             raise AudioError("no track could be decoded")
 
@@ -629,6 +661,10 @@ class Pipeline:
             track.speech_s = total_speech_s(track.regions)
             if track.speech_s < vad.min_track_speech_s:
                 track.skipped = True
+                # A decision, not a failure: the track decoded and VAD ran: it simply
+                # holds less speech than vad.min_track_speech_s asks for. Reporting it
+                # as "failed" would have every quiet participant look like a lost one.
+                track.skip_category = "ignored"
                 track.skip_reason = f"no speech detected ({track.speech_s:.2f}s < {vad.min_track_speech_s}s)"
             return track
 
@@ -808,6 +844,7 @@ class Pipeline:
                 segments=per_track_segments.get(track.track, 0),
                 words=per_track_words.get(track.track, 0),
                 skipped=track.skipped,
+                skip_category=track.skip_category,
                 skip_reason=track.skip_reason,
             )
             for track in prepared
@@ -823,9 +860,25 @@ class Pipeline:
                 user_id=ignored.user_id,
                 username=ignored.username,
                 skipped=True,
+                skip_category="ignored",
                 skip_reason=ignored.reason,
             )
             for ignored in acquired.ignored
+        ]
+        # The other half of the same argument: a track that would not decode is a
+        # participant this dataset has lost, and saying so is the only way a consumer
+        # can tell it apart from one nobody asked for.
+        stats += [
+            TrackStats(
+                track=failure.track,
+                filename=failure.filename,
+                user_id=failure.user_id,
+                username=failure.username,
+                skipped=True,
+                skip_category="failed",
+                skip_reason=failure.reason,
+            )
+            for failure in acquired.failed
         ]
         stats.sort(key=lambda t: t.track)
 

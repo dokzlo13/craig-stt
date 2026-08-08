@@ -326,8 +326,11 @@ carrying every track, so they are filtered on the way in instead — before deco
 VAD or the GPU. Re-cooking happens only when a completed export is missing a track this
 run wants, since nothing local can bring that one back.
 
-An excluded participant is recorded in `meta.json` as a track with `skipped: true` and
-a reason, so a consumer can tell a deliberate omission from a lost participant. A
+An excluded participant is recorded in `meta.json` as a track with `skipped: true`,
+`skip_category: "ignored"` and a human-readable reason, so a consumer can tell a
+deliberate omission from a lost participant without reading English. A track that
+would not decode is recorded the same way with `skip_category: "failed"`, and a track
+with no speech is `"ignored"` — nothing went wrong, the participant was quiet. A
 pattern that matches nobody warns and prints the roster rather than failing: a
 configured list is shared across sessions, and a participant not being in this one is
 normal.
