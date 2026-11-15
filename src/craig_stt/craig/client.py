@@ -2,7 +2,8 @@
 
 Endpoints used (ferret ``next`` branch, ``apps/ferret/src/routes``)::
 
-    GET    /api/v1/recordings/{id}?key=          recording + users + duration + live
+    GET    /api/v1/recordings/{id}?key=          recording + users + cached duration + live
+    GET    /api/v1/recordings/{id}/duration?key= compute duration if not cached
     GET    /api/v1/recordings/{id}/info.txt?key= notes and track roster
     GET    /api/v1/recordings/{id}/job?key=      latest job
     POST   /api/v1/recordings/{id}/job?key=      create a cook job
@@ -29,7 +30,7 @@ from pydantic import BaseModel, ValidationError
 from .. import __version__
 from ..errors import CraigApiError, JobFailedError
 from ..logging import get_logger
-from .types import Job, JobEnvelope, RecordingResponse
+from .types import Job, JobEnvelope, RecordingDuration, RecordingResponse
 
 log = get_logger(__name__)
 
@@ -115,7 +116,17 @@ class CraigClient:
 
     def get_recording(self, recording_id: str) -> RecordingResponse:
         response = self._request("GET", f"/api/v1/recordings/{recording_id}", params=self._params())
-        return _validate(RecordingResponse, response.json(), "recording")
+        recording = _validate(RecordingResponse, response.json(), "recording")
+        if recording.duration is None:
+            # Recent ferret only includes duration when its scan is already cached.
+            # Keep metadata usable if an older instance lacks the endpoint or the
+            # kitchen cannot scan: duration is optional, unlike the recording itself.
+            try:
+                response = self._request("GET", f"/api/v1/recordings/{recording_id}/duration", params=self._params())
+                recording.duration = _validate(RecordingDuration, response.json(), "duration").duration
+            except (CraigApiError, ValueError) as exc:
+                log.warning("recording duration unavailable", error=str(exc))
+        return recording
 
     def get_info_text(self, recording_id: str) -> str:
         response = self._request(

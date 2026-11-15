@@ -85,6 +85,94 @@ def test_client_without_a_key_sends_no_key_param(make_client, tmp_path):
 # ------------------------------------------------------------------ response shape
 
 
+@pytest.mark.parametrize("explicit_null", [False, True])
+def test_recording_fetches_uncached_duration(make_client, recording_payload, duration_payload, explicit_null):
+    del recording_payload["duration"]
+    if explicit_null:
+        recording_payload["duration"] = None
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        payload = duration_payload if request.url.path.endswith("/duration") else recording_payload
+        return httpx.Response(200, json=payload)
+
+    with make_client(handler) as client:
+        recording = client.get_recording(RECORDING_ID)
+
+    assert [r.url.path for r in seen] == [
+        f"/api/v1/recordings/{RECORDING_ID}",
+        f"/api/v1/recordings/{RECORDING_ID}/duration",
+    ]
+    assert seen[1].url.params["key"] == KEY
+    assert recording.duration == duration_payload["duration"]
+    assert len(recording.users) == len(recording_payload["users"])
+
+
+@pytest.mark.parametrize("duration", [0.0, 240.0])
+def test_recording_does_not_rescan_a_cached_duration(make_client, recording_payload, duration):
+    recording_payload["duration"] = duration
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=recording_payload)
+
+    with make_client(handler) as client:
+        recording = client.get_recording(RECORDING_ID)
+
+    assert len(seen) == 1
+    assert recording.duration == duration
+
+
+@pytest.mark.parametrize("status", [404, 503])
+def test_recording_remains_usable_when_duration_endpoint_is_unavailable(make_client, recording_payload, status):
+    del recording_payload["duration"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/duration"):
+            return httpx.Response(status)
+        return httpx.Response(200, json=recording_payload)
+
+    with make_client(handler) as client:
+        recording = client.get_recording(RECORDING_ID)
+
+    assert recording.duration is None
+    assert recording.recording.id == RECORDING_ID
+    assert len(recording.users) == len(recording_payload["users"])
+
+
+def test_recording_remains_usable_when_duration_scan_times_out(make_client, recording_payload):
+    del recording_payload["duration"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/duration"):
+            raise httpx.ReadTimeout("timed out", request=request)
+        return httpx.Response(200, json=recording_payload)
+
+    with make_client(handler) as client:
+        recording = client.get_recording(RECORDING_ID)
+
+    assert recording.duration is None
+    assert recording.recording.id == RECORDING_ID
+
+
+@pytest.mark.parametrize("body", [b"not JSON", b"{}", b'{"duration": -1}', b'{"duration": null}'])
+def test_recording_ignores_an_unusable_duration_response(make_client, recording_payload, body):
+    del recording_payload["duration"]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/duration"):
+            return httpx.Response(200, content=body)
+        return httpx.Response(200, json=recording_payload)
+
+    with make_client(handler) as client:
+        recording = client.get_recording(RECORDING_ID)
+
+    assert recording.duration is None
+    assert recording.recording.id == RECORDING_ID
+
+
 def test_recording_parses_ferrets_actual_object_shape(make_client, recording_payload):
     """guild/channel/requester are objects and features a list — not what the types say."""
 
@@ -208,6 +296,16 @@ def test_typed_error_codes_are_preserved(make_client, error_handler, code, messa
 def test_missing_job_is_none_not_an_error(make_client, error_handler):
     """`no_job` is the normal state before the first cook, not a failure."""
     with make_client(error_handler("no_job", "A job does not exist for this recording", 400)) as client:
+        assert client.get_job(RECORDING_ID) is None
+
+
+def test_missing_job_also_accepts_the_current_null_envelope(make_client, job_payload):
+    job_payload["job"] = None
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=job_payload)
+
+    with make_client(handler) as client:
         assert client.get_job(RECORDING_ID) is None
 
 

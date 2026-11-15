@@ -229,6 +229,12 @@ def recording_payload() -> dict[str, Any]:
 
 
 @pytest.fixture
+def duration_payload(recording_payload) -> dict[str, float]:
+    """The separate duration scan used when recording metadata has no cached value."""
+    return {"duration": recording_payload["duration"]}
+
+
+@pytest.fixture
 def job_payload() -> dict[str, Any]:
     """A ``GET /api/v1/recordings/{id}/job`` body for a finished cook."""
     return {

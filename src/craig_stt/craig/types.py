@@ -106,6 +106,10 @@ class RecordingResponse(_Lenient):
     live: bool = False
 
 
+class RecordingDuration(_Lenient):
+    duration: float = Field(ge=0, allow_inf_nan=False)
+
+
 class JobStateTrack(_Lenient):
     progress: float = 0.0
     processing: bool | None = None
